@@ -118,6 +118,12 @@ const router = createRouter({
           meta: { title: 'هزینه‌های کامیون', permission: 'road_expenses.read' }
         },
         {
+          path: 'road-transport/bill-financials/fuel',
+          name: 'road-transport.bill-financials.fuel',
+          component: () => import('@/views/RoadTransport/BillFinancialsView.vue'),
+          meta: { title: 'مدیریت سوخت ناوگان', permission: 'road_expenses.read' }
+        },
+        {
           path: 'road-transport/bill-financials/entry',
           name: 'road-transport.bill-financials.entry',
           component: () => import('@/views/RoadTransport/BillFinancialsView.vue'),

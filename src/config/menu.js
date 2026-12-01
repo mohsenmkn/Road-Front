@@ -58,6 +58,7 @@ export const menuItems = [
                     { key: 'road-bita-sync', label: 'همگام‌سازی بیتا', to: '/road-transport/bill-financials/sync', access: 'road_expenses.read', icon: RefreshCw },
                     { key: 'road-bill-income', label: 'درآمدها', to: '/road-transport/bill-financials/income', access: 'road_expenses.read', icon: CircleDollarSign },
                     { key: 'road-bill-costs', label: 'هزینه‌ها', to: '/road-transport/bill-financials/costs', access: 'road_expenses.read', icon: Wallet },
+                    { key: 'road-bill-fuel', label: 'مدیریت سوخت ناوگان', to: '/road-transport/bill-financials/fuel', access: 'road_expenses.read', icon: Wallet },
                     { key: 'road-bill-entry', label: 'ورود اطلاعات', to: '/road-transport/bill-financials/entry', access: 'road_manual_income.create', icon: FilePlus2 },
                     { key: 'road-bill-indirect-costs', label: 'هزینه‌های غیرمستقیم', to: '/road-transport/bill-financials/indirect-costs', access: 'road_indirect_cost.manage', icon: Wallet },
                 ],

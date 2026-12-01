@@ -12,7 +12,7 @@ import { formatRoadDateTime, formatRials } from '@/utils/roadTransportFormat'
 const vehicles = ref([])
 const auth = useAuthStore()
 const route = useRoute()
-const section = computed(() => route.path.endsWith('/income') ? 'income' : route.path.endsWith('/costs') ? 'costs' : route.path.endsWith('/entry') ? 'entry' : route.path.endsWith('/indirect-costs') ? 'indirect' : 'dashboard')
+const section = computed(() => route.path.endsWith('/income') ? 'income' : route.path.endsWith('/costs') ? 'costs' : route.path.endsWith('/fuel') ? 'fuel' : route.path.endsWith('/entry') ? 'entry' : route.path.endsWith('/indirect-costs') ? 'indirect' : 'dashboard')
 const manualForm = ref({ company_name: '', from_at: '', to_at: '', working_hours: '', revenue_rials: '' })
 const savingManual = ref(false)
 const manualMessage = ref('')
@@ -21,10 +21,18 @@ const manualExpenseForm = ref({ subject: '', spent_at: '', amount_rials: '', des
 const savingManualExpense = ref(false)
 const manualExpenseMessage = ref('')
 const manualExpenseFailed = ref(false)
+const fuelRates = ref([])
+const fuelRateForm = ref({ from_date: '', to_date: '', rate_per_liter_rials: '' })
+const fuelFile = ref(null)
+const fuelPreview = ref(null)
+const fuelBusy = ref(false)
+const fuelMessage = ref('')
+const fuelFailed = ref(false)
 const report = ref(null)
 const bitaSyncStatus = ref(null)
 const loadingBitaSync = ref(false)
 const bitaSyncError = ref('')
+let bitaSyncPollTimer = null
 const selectedDetailVehicle = ref(null)
 const detailReport = ref(null)
 const loadingVehicleDetail = ref(false)
@@ -65,12 +73,13 @@ const faNumber = (value) => Number(value || 0).toLocaleString('fa-IR')
 const faYear = (value) => Number(value).toLocaleString('fa-IR', { useGrouping: false })
 const money = (value) => (value == null ? '—' : formatRials(value))
 const periodLabel = computed(() => `${months[Number(form.value.month) - 1]} ${faYear(form.value.year)}`)
-const pageTitle = computed(() => ({ income: 'درآمد کامیون‌ها', costs: 'هزینه‌های کامیون‌ها', entry: 'ورود اطلاعات درآمد', indirect: 'مدیریت ضرایب هزینه' }[section.value] || 'داشبورد درآمد و هزینه'))
+const pageTitle = computed(() => ({ income: 'درآمد کامیون‌ها', costs: 'هزینه‌های کامیون‌ها', fuel: 'مدیریت سوخت ناوگان', entry: 'ورود اطلاعات درآمد', indirect: 'مدیریت ضرایب هزینه' }[section.value] || 'داشبورد درآمد و هزینه'))
 
 const tabs = computed(() => [
   { key: 'dashboard', label: 'داشبورد', to: '/road-transport/bill-financials', icon: LayoutDashboard },
   { key: 'income', label: 'درآمدها', to: '/road-transport/bill-financials/income', icon: TrendingUp },
   { key: 'costs', label: 'هزینه‌ها', to: '/road-transport/bill-financials/costs', icon: Wallet },
+  { key: 'fuel', label: 'مدیریت سوخت', to: '/road-transport/bill-financials/fuel', icon: Wallet },
   ...(auth.can('road_manual_income.create') ? [{ key: 'entry', label: 'ورود اطلاعات', to: '/road-transport/bill-financials/entry', icon: PenLine }] : []),
   ...(auth.can('road_indirect_cost.manage') ? [{ key: 'indirect', label: 'ضرایب هزینه', to: '/road-transport/bill-financials/indirect-costs', icon: Wallet }] : []),
 ])
@@ -106,6 +115,7 @@ const fleetColumns = [
   { key: 'revenue_rials', label: 'درآمد کل', type: 'number' },
   { key: 'salary_rials', label: 'هزینه کامل حقوق', type: 'number' },
   { key: 'equipment_costs_rials', label: 'هزینه تجهیز', type: 'number' },
+  { key: 'fuel_cost_rials', label: 'هزینه سوخت', type: 'number' },
   { key: 'manual_expense_rials', label: 'هزینه دستی', type: 'number' },
   { key: 'expense_rials', label: 'کل هزینه', type: 'number' },
   { key: 'net_rials', label: 'مانده', type: 'number' },
@@ -185,7 +195,7 @@ async function loadVehicles() {
 }
 
 async function loadReport() {
-  if (section.value === 'indirect') return
+  if (section.value === 'indirect' || section.value === 'fuel') return
   if (section.value !== 'dashboard' && !form.value.vehicle_code) return
   loadingReport.value = true
   error.value = ''
@@ -203,6 +213,56 @@ async function loadReport() {
   } finally {
     loadingReport.value = false
   }
+}
+
+async function loadFuelRates() {
+  try {
+    const { data } = await roadExpensesService.fuelRates()
+    fuelRates.value = data.data || []
+  } catch (e) {
+    fuelMessage.value = e.response?.data?.message || 'دریافت نرخ‌های سوخت انجام نشد.'
+    fuelFailed.value = true
+  }
+}
+
+async function saveFuelRate() {
+  fuelBusy.value = true; fuelMessage.value = ''; fuelFailed.value = false
+  try {
+    await roadExpensesService.createFuelRate({ ...fuelRateForm.value, rate_per_liter_rials: Number(fuelRateForm.value.rate_per_liter_rials) })
+    fuelRateForm.value = { from_date: '', to_date: '', rate_per_liter_rials: '' }
+    fuelMessage.value = 'نرخ سوخت ثبت شد.'
+    await Promise.all([loadFuelRates(), section.value === 'costs' ? loadReport() : Promise.resolve()])
+  } catch (e) {
+    fuelFailed.value = true
+    fuelMessage.value = Object.values(e.response?.data?.errors || {})[0]?.[0] || e.response?.data?.message || 'ثبت نرخ سوخت انجام نشد.'
+  } finally { fuelBusy.value = false }
+}
+
+async function previewFuelFile() {
+  if (!fuelFile.value || fuelBusy.value) return
+  fuelBusy.value = true; fuelMessage.value = ''; fuelFailed.value = false
+  try {
+    const { data } = await roadExpensesService.previewFuelUsage(fuelFile.value)
+    fuelPreview.value = data.data
+    fuelMessage.value = ''
+  } catch (e) {
+    fuelFailed.value = true
+    fuelMessage.value = Object.values(e.response?.data?.errors || {})[0]?.[0] || e.response?.data?.message || 'پیش‌نمایش فایل سوخت انجام نشد.'
+  } finally { fuelBusy.value = false }
+}
+
+async function confirmFuelImport() {
+  if (!fuelFile.value || !fuelPreview.value || fuelBusy.value) return
+  fuelBusy.value = true; fuelMessage.value = ''; fuelFailed.value = false
+  try {
+    const { data } = await roadExpensesService.importFuelUsage(fuelFile.value)
+    fuelMessage.value = `${faNumber(data.data.rows)} ردیف سوخت ثبت شد؛ جمع ${faNumber(data.data.liters)} لیتر.`
+    fuelFile.value = null
+    fuelPreview.value = null
+  } catch (e) {
+    fuelFailed.value = true
+    fuelMessage.value = Object.values(e.response?.data?.errors || {})[0]?.[0] || e.response?.data?.message || 'ورود فایل سوخت انجام نشد.'
+  } finally { fuelBusy.value = false }
 }
 
 async function loadBitaSyncStatus() {
@@ -333,6 +393,7 @@ function onKeydown(event) {
 watch(section, () => {
   report.value = null
   if (section.value === 'indirect') loadIndirectData()
+  else if (section.value === 'fuel') loadFuelRates()
   else if (vehicles.value.length) loadReport()
 })
 
@@ -378,13 +439,22 @@ async function saveManualExpense() {
 
 onMounted(() => {
   if (section.value === 'indirect') loadIndirectData()
+  else if (section.value === 'fuel') loadFuelRates()
   else {
     loadVehicles()
     if (auth.can('road_expenses.read')) loadBitaSyncStatus()
   }
   window.addEventListener('keydown', onKeydown)
+  if (auth.can('road_expenses.read')) {
+    bitaSyncPollTimer = window.setInterval(() => {
+      if (section.value === 'dashboard') loadBitaSyncStatus()
+    }, 30000)
+  }
 })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  if (bitaSyncPollTimer) window.clearInterval(bitaSyncPollTimer)
+})
 </script>
 
 <template>
@@ -398,7 +468,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
         </div>
 
         <div class="flex flex-wrap items-end gap-3">
-          <label v-if="section !== 'dashboard' && section !== 'indirect'" class="block text-xs font-semibold text-slate-600">
+          <label v-if="section !== 'dashboard' && section !== 'indirect' && section !== 'fuel'" class="block text-xs font-semibold text-slate-600">
             کشنده
             <select v-model="form.vehicle_code" class="mt-1.5 block min-w-44 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20" @change="selectAndLoad">
               <option value="" disabled>انتخاب کشنده</option>
@@ -406,7 +476,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </select>
           </label>
 
-          <div v-if="section !== 'indirect'">
+          <div v-if="section !== 'indirect' && section !== 'fuel'">
             <span id="period-label" class="block text-xs font-semibold text-slate-600">دوره</span>
             <div class="mt-1.5 flex items-center gap-1 rounded-xl border border-slate-300 bg-slate-50 p-1" role="group" aria-labelledby="period-label">
               <button type="button" class="grid h-9 w-9 place-items-center rounded-lg text-slate-600 transition hover:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:opacity-30" aria-label="ماه قبل" :disabled="!canGoPrev || loadingReport" @click="shiftMonth(-1)"><ChevronRight :size="18" /></button>
@@ -444,7 +514,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
     <div v-if="loadingVehicles" class="h-40 animate-pulse rounded-2xl bg-slate-200" />
 
-    <template v-else-if="section === 'dashboard' || section === 'indirect' || selectedVehicle">
+    <template v-else-if="section === 'dashboard' || section === 'indirect' || section === 'fuel' || selectedVehicle">
       <!-- خلاصه مالی: درآمد − هزینه = خالص -->
       <section v-if="section !== 'entry' && section !== 'indirect'" :class="ui.card" aria-label="خلاصه مالی ماه">
         <div class="grid divide-y divide-slate-100 md:grid-cols-[1fr_auto_1fr_auto_1.1fr] md:divide-y-0">
@@ -492,6 +562,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             {{ loadingBitaSync || bitaSyncStatus?.status === 'running' ? 'در حال واکشی…' : 'واکشی از بیتا' }}
           </button>
         </div>
+        <p class="px-5 pt-3 text-xs text-slate-500 sm:px-6">واکشی خودکار هر روز ساعت {{ bitaSyncStatus?.daily_schedule_at || '02:00' }} به وقت تهران انجام می‌شود؛ نتیجهٔ آخرین اجرا هر ۳۰ ثانیه تازه می‌شود.</p>
         <div class="space-y-3 p-5 sm:px-6">
           <div v-if="bitaSyncStatus" class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <span class="rounded-full px-3 py-1 text-xs font-bold" :class="bitaSyncStatus.status === 'success' ? 'bg-emerald-100 text-emerald-800' : bitaSyncStatus.status === 'running' ? 'bg-blue-100 text-blue-800' : 'bg-red-100 text-red-800'">
@@ -499,6 +570,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
             </span>
             <span class="text-slate-600">شروع: {{ formatRoadDateTime(bitaSyncStatus.started_at) }}</span>
             <span v-if="bitaSyncStatus.finished_at" class="text-slate-600">پایان: {{ formatRoadDateTime(bitaSyncStatus.finished_at) }}</span>
+            <span class="text-slate-600">نوع اجرا: {{ bitaSyncStatus.triggered_by ? 'درخواست دستی' : bitaSyncStatus.output?.includes('واکشی خودکار روزانه') ? 'زمان‌بندی روزانه' : 'اجرای سیستمی' }}</span>
           </div>
           <p v-else-if="!bitaSyncError" class="text-sm text-slate-500">هنوز واکشی‌ای از این صفحه انجام نشده است.</p>
           <pre v-if="bitaSyncStatus?.output" class="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-6 text-slate-700" dir="auto">{{ bitaSyncStatus.output }}</pre>
@@ -525,13 +597,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
 
         <div v-if="loadingReport" class="space-y-3 p-5"><div v-for="i in 5" :key="i" class="h-12 animate-pulse rounded-xl bg-slate-100" /></div>
         <template v-else-if="report?.vehicles?.length">
-          <p v-if="report?.totals?.incomplete_cost_vehicles" class="flex items-start gap-2 border-b border-amber-100 bg-amber-50 px-5 py-3 text-xs leading-6 text-amber-900"><AlertCircle :size="15" class="mt-1 shrink-0" />هزینهٔ نهایی {{ faNumber(report.totals.incomplete_cost_vehicles) }} کامیون کامل نیست و تا دریافت حقوق و هزینهٔ تجهیز، ماندهٔ ناوگان محاسبه نمی‌شود.</p>
+          <p v-if="report?.totals?.incomplete_cost_vehicles" class="flex items-start gap-2 border-b border-amber-100 bg-amber-50 px-5 py-3 text-xs leading-6 text-amber-900"><AlertCircle :size="15" class="mt-1 shrink-0" />هزینهٔ نهایی {{ faNumber(report.totals.incomplete_cost_vehicles) }} کامیون کامل نیست؛ حقوق، هزینهٔ تجهیز یا نرخ سوخت بعضی روزها موجود نیست و ماندهٔ ناوگان محاسبه نمی‌شود.</p>
           <div class="overflow-x-auto">
             <table :class="[ui.table, 'min-w-[1200px]']">
               <thead>
               <tr class="text-xs font-bold">
                 <th colspan="4" class="bg-white" />
-                <th colspan="4" class="border-b-2 border-amber-500 bg-white px-4 pb-1.5 pt-3 text-center text-amber-800">هزینه‌ها</th>
+                <th colspan="5" class="border-b-2 border-amber-500 bg-white px-4 pb-1.5 pt-3 text-center text-amber-800">هزینه‌ها</th>
                 <th colspan="3" class="bg-white" />
               </tr>
               <tr>
@@ -557,6 +629,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                 <td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(vehicle.revenue_rials) }}</td>
                 <td :class="[ui.td, ui.num]">{{ money(vehicle.salary_rials) }}</td>
                 <td :class="[ui.td, ui.num]">{{ money(vehicle.equipment_costs_rials) }}</td>
+                <td :class="[ui.td, ui.num]">{{ formatRials(vehicle.fuel_cost_rials) }}</td>
                 <td :class="[ui.td, ui.num]">
                   <span v-if="vehicle.expense_rials == null" class="rounded-md bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800" title="هزینه این کامیون هنوز کامل دریافت نشده است">ناقص</span>
                   <span v-else class="font-semibold text-amber-900">{{ formatRials(vehicle.expense_rials) }}</span>
@@ -582,6 +655,37 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
       </section>
 
       <!-- هزینه‌ها: فیش حقوق -->
+      <section v-if="section === 'fuel'" :class="ui.card">
+        <div :class="ui.cardHead"><div><h2 class="text-base font-extrabold text-slate-900">مدیریت سوخت ناوگان</h2><p class="mt-1 text-xs text-slate-500">نرخ هر لیتر را برای بازهٔ شمسی ثبت کنید و فایل لیتراژ کامیون‌ها را وارد کنید؛ هزینه از حاصل‌ضرب لیتر در نرخ همان روز محاسبه می‌شود.</p></div></div>
+        <div class="grid gap-5 p-5 lg:grid-cols-2 sm:px-6">
+          <form v-if="auth.can('road_manual_income.create')" class="space-y-3 rounded-xl border border-slate-200 p-4" @submit.prevent="saveFuelRate">
+            <h3 class="font-bold text-slate-800">ثبت نرخ هر لیتر (ریال)</h3>
+            <div class="grid grid-cols-2 gap-3"><label class="text-xs font-semibold text-slate-600">از تاریخ شمسی<input v-model.trim="fuelRateForm.from_date" required placeholder="1405/06/01" :class="ui.field" /></label><label class="text-xs font-semibold text-slate-600">تا تاریخ شمسی<input v-model.trim="fuelRateForm.to_date" required placeholder="1405/06/31" :class="ui.field" /></label></div>
+            <label class="block text-xs font-semibold text-slate-600">نرخ هر لیتر<input v-model="fuelRateForm.rate_per_liter_rials" required type="number" min="1" step="1" :class="ui.field" /></label>
+            <button type="submit" :disabled="fuelBusy" class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">ثبت بازهٔ نرخ</button>
+            <div v-if="fuelRates.length" class="max-h-36 space-y-1 overflow-auto border-t border-slate-100 pt-2 text-xs text-slate-600"><p v-for="rate in fuelRates" :key="rate.id">{{ rate.from_date }} تا {{ rate.to_date }}: {{ formatRials(rate.rate_per_liter_rials) }} ریال/لیتر</p></div>
+          </form>
+          <form v-if="auth.can('road_manual_income.create')" class="space-y-3 rounded-xl border border-slate-200 p-4" @submit.prevent="previewFuelFile">
+            <h3 class="font-bold text-slate-800">بارگذاری لیتراژ از Excel</h3>
+            <p class="text-xs leading-6 text-slate-500">سه ستون به‌ترتیب تاریخ، کد کامیون و لیتر؛ نمونه: ۱۴۰۵/۰۶/۰۲، ۵۵۲، ۱۰۰۰. فایل می‌تواند xlsx، xls یا csv باشد.</p>
+            <input type="file" accept=".xlsx,.xls,.csv" required class="block w-full text-sm text-slate-600 file:ml-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2" @change="fuelFile = $event.target.files?.[0] || null; fuelPreview = null; fuelMessage = ''" />
+            <button type="submit" :disabled="fuelBusy || !fuelFile" class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{{ fuelBusy ? 'در حال بررسی…' : 'محاسبه و پیش‌نمایش' }}</button>
+          </form>
+        </div>
+        <div v-if="fuelPreview" class="border-t border-slate-100 p-5 sm:px-6">
+          <div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-extrabold text-slate-900">پیش‌نمایش لیتراژ و هزینهٔ سوخت</h3><p class="mt-1 text-xs text-slate-500">برآورد هزینه با نرخ‌های ثبت‌شده؛ روزهای فاقد نرخ در مبلغ لحاظ نشده‌اند.</p></div><div class="flex flex-wrap gap-4 text-sm"><span>{{ faNumber(fuelPreview.vehicle_count) }} کامیون</span><span>{{ faNumber(fuelPreview.total_liters) }} لیتر</span><strong class="text-amber-900">{{ formatRials(fuelPreview.total_rials) }} ریال</strong></div></div>
+          <div class="mt-4 overflow-x-auto rounded-xl border border-slate-200"><table :class="[ui.table, 'min-w-[650px]']"><thead><tr><th :class="ui.th">کد کامیون</th><th :class="ui.th">پلاک</th><th :class="ui.th">روزهای ثبت</th><th :class="ui.th">لیتر مصرفی</th><th :class="ui.th">هزینهٔ محاسبه‌شده (ریال)</th><th :class="ui.th">لیتر بدون نرخ</th></tr></thead><tbody class="divide-y divide-slate-100"><tr v-for="vehicle in fuelPreview.vehicles" :key="vehicle.vehicle_code"><td :class="ui.td">{{ vehicle.vehicle_code }}</td><td :class="ui.td">{{ vehicle.plate || '—' }}</td><td :class="ui.td">{{ faNumber(vehicle.days) }}</td><td :class="ui.td">{{ faNumber(vehicle.total_liters) }}</td><td :class="ui.td">{{ formatRials(vehicle.total_rials) }}</td><td :class="[ui.td, vehicle.unpriced_liters ? 'font-bold text-rose-700' : '']">{{ faNumber(vehicle.unpriced_liters) }}</td></tr></tbody></table></div>
+          <div class="mt-4 flex flex-wrap items-center gap-3"><button type="button" :disabled="fuelBusy" class="rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50" @click="confirmFuelImport">{{ fuelBusy ? 'در حال ثبت…' : 'تأیید و ثبت نهایی' }}</button><button type="button" :disabled="fuelBusy" class="rounded-lg border border-slate-300 px-5 py-2.5 text-sm font-bold text-slate-600 disabled:opacity-50" @click="fuelPreview = null; fuelFile = null">لغو فایل</button></div>
+        </div>
+        <p v-if="fuelMessage" role="status" class="mx-5 mb-4 rounded-lg px-3 py-2 text-sm" :class="fuelFailed ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800'">{{ fuelMessage }}</p>
+      </section>
+
+      <section v-if="section === 'costs' && selectedVehicle && report?.fuel" :class="ui.card">
+        <div :class="ui.cardHead"><div><h2 class="text-base font-extrabold text-slate-900">هزینه سوخت {{ selectedVehicle.vehicle_code }} در {{ periodLabel }}</h2><p class="mt-1 text-xs text-slate-500">محاسبه بر اساس لیتراژ ثبت‌شده و نرخ همان روز</p></div><strong class="text-sm font-black text-amber-900">{{ formatRials(report.fuel.total_rials) }} ریال</strong></div>
+        <div class="flex flex-wrap gap-x-6 gap-y-2 p-5 text-sm"><span>مصرف: {{ faNumber(report.fuel.total_liters) }} لیتر</span><span v-if="report.fuel.unpriced_days" class="text-rose-700">{{ faNumber(report.fuel.unpriced_days) }} روز بدون نرخ</span></div>
+        <div v-if="report.fuel.details?.length" class="overflow-auto px-5 pb-5"><table :class="ui.table"><thead><tr><th :class="ui.th">تاریخ</th><th :class="ui.th">لیتر</th><th :class="ui.th">نرخ هر لیتر</th><th :class="ui.th">هزینه (ریال)</th></tr></thead><tbody class="divide-y divide-slate-100"><tr v-for="(row, index) in report.fuel.details" :key="`${row.used_at}-${index}`"><td :class="ui.td">{{ row.used_at }}</td><td :class="ui.td">{{ faNumber(row.liters) }}</td><td :class="ui.td">{{ row.rate_per_liter_rials == null ? '—' : formatRials(row.rate_per_liter_rials) }}</td><td :class="ui.td">{{ formatRials(row.amount_rials) }}</td></tr></tbody></table></div>
+      </section>
+
       <section v-if="section === 'costs' && report?.salary" :class="[ui.card, 'p-5 sm:p-6']">
         <h2 class="text-base font-extrabold text-slate-900">خلاصه فیش حقوق راننده</h2>
         <dl class="mt-4 grid gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-2 lg:grid-cols-4">
@@ -641,9 +745,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
               <td :class="ui.td">{{ formatRoadDateTime(cost.voucher_date) }}</td>
               <td :class="[ui.td, 'font-semibold']">{{ cost.voucher_number || cost.voucher_id }}</td>
               <td :class="ui.td">{{ cost.row_number }}</td>
-              <td :class="ui.td">{{ cost.account_title || '—' }}<span v-if="cost.account_code" class="mr-1 text-xs text-slate-400">({{ cost.account_code }})</span></td>
+              <td :class="ui.td">{{ cost.account_title || '—' }}<span v-if="cost.account_code" class="mr-1 text-xs text-slate-400">({{ cost.account_code }})</span><span v-if="cost.excluded_from_total" class="mr-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">سوخت؛ در جمع محاسبه نشده</span></td>
               <td :class="[ui.td, 'max-w-xs truncate']" :title="cost.voucher_description">{{ cost.voucher_description || '—' }}</td>
-              <td :class="[ui.td, ui.num, 'font-bold text-amber-900']">{{ formatRials(cost.debit) }}</td>
+              <td :class="[ui.td, ui.num, 'font-bold', cost.excluded_from_total ? 'text-slate-400 line-through' : 'text-amber-900']">{{ formatRials(cost.debit) }}</td>
               <td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(cost.credit) }}</td>
             </tr>
             </tbody>
@@ -813,9 +917,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
           <div v-if="loadingVehicleDetail" class="space-y-3 p-6"><div v-for="i in 4" :key="i" class="h-16 animate-pulse rounded-xl bg-slate-100" /></div>
           <div v-else-if="detailError" role="alert" class="m-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{{ detailError }}</div>
           <div v-else-if="detailReport" class="space-y-6 p-5 sm:p-7">
-            <dl class="grid gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-2 lg:grid-cols-4">
+            <dl class="grid gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200 sm:grid-cols-2 lg:grid-cols-5">
               <div class="bg-white p-4"><dt class="flex items-center gap-2 text-xs font-semibold text-emerald-800"><span class="h-2 w-2 rounded-full bg-emerald-600" />درآمد کل</dt><dd class="mt-1.5 text-lg font-black tabular-nums text-slate-900">{{ formatRials(detailReport.totals?.revenue_rials) }} <small class="text-xs font-medium text-slate-500">ریال</small></dd></div>
               <div class="bg-white p-4"><dt class="flex items-center gap-2 text-xs font-semibold text-amber-800"><span class="h-2 w-2 rounded-full bg-amber-500" />هزینه کل</dt><dd class="mt-1.5 text-lg font-black tabular-nums text-slate-900">{{ money(detailReport.totals?.expense_rials) }} <small v-if="detailReport.totals?.expense_rials != null" class="text-xs font-medium text-slate-500">ریال</small></dd></div>
+              <div class="bg-white p-4"><dt class="flex items-center gap-2 text-xs font-semibold text-amber-800"><span class="h-2 w-2 rounded-full bg-amber-500" />هزینه سوخت</dt><dd class="mt-1.5 text-lg font-black tabular-nums text-slate-900">{{ formatRials(detailReport.totals?.fuel_cost_rials) }} <small class="text-xs font-medium text-slate-500">ریال</small></dd><small class="text-slate-500">{{ faNumber(detailReport.fuel?.total_liters) }} لیتر</small></div>
               <div class="bg-slate-900 p-4 text-white"><dt class="text-xs font-semibold text-slate-300">مانده</dt><dd dir="ltr" class="mt-1.5 text-right text-lg font-black tabular-nums" :class="Number(detailReport.totals?.net_rials) < 0 ? 'text-rose-300' : 'text-white'">{{ money(detailReport.totals?.net_rials) }} <small v-if="detailReport.totals?.net_rials != null" class="text-xs font-medium text-slate-400">ریال</small></dd></div>
               <div class="bg-white p-4"><dt class="text-xs font-semibold text-slate-600">تعداد بارنامه</dt><dd class="mt-1.5 text-lg font-black tabular-nums text-slate-900">{{ faNumber(detailReport.totals?.bill_count) }}</dd></div>
             </dl>
@@ -828,6 +933,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                 <div class="bg-white p-3"><dt class="text-xs text-slate-500">روزکارکرد مؤثر</dt><dd class="mt-1 font-bold tabular-nums">{{ detailReport.salary?.effective_days == null ? '—' : faNumber(detailReport.salary.effective_days) }}</dd></div>
                 <div class="bg-white p-3"><dt class="text-xs text-slate-500">جمع مزایا</dt><dd class="mt-1 font-bold tabular-nums">{{ detailReport.salary?.total_benefits == null ? '—' : `${formatRials(detailReport.salary.total_benefits)} ریال` }}</dd></div>
               </dl>
+            </section>
+
+            <section v-if="detailReport.fuel" class="overflow-hidden rounded-xl border border-amber-200 bg-white">
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-amber-100 bg-amber-50 px-4 py-3">
+                <div><h3 class="font-extrabold text-amber-950">هزینهٔ سوخت ثبت‌شده از فایل لیتراژ</h3><p class="mt-1 text-xs text-amber-800">{{ faNumber(detailReport.fuel.total_liters) }} لیتر مصرف در {{ periodLabel }}</p></div>
+                <strong class="text-lg font-black tabular-nums text-amber-950">{{ formatRials(detailReport.fuel.total_rials) }} ریال</strong>
+              </div>
+              <p v-if="detailReport.fuel.unpriced_days" class="border-b border-rose-100 bg-rose-50 px-4 py-3 text-sm text-rose-800">برای {{ faNumber(detailReport.fuel.unpriced_days) }} روز نرخ ثبت نشده است؛ این مقدار در هزینهٔ محاسبه‌شده منظور نشده.</p>
+              <div v-if="detailReport.fuel.details?.length" class="overflow-x-auto">
+                <table :class="[ui.table, 'min-w-[620px]']"><thead><tr><th :class="ui.th">تاریخ</th><th :class="[ui.th, 'text-left']">لیتر</th><th :class="[ui.th, 'text-left']">نرخ هر لیتر (ریال)</th><th :class="[ui.th, 'text-left']">هزینهٔ روز (ریال)</th></tr></thead>
+                  <tbody class="divide-y divide-slate-100"><tr v-for="(row, index) in detailReport.fuel.details" :key="`${row.used_at}-${index}`"><td :class="ui.td">{{ row.used_at }}</td><td :class="[ui.td, ui.num]">{{ faNumber(row.liters) }}</td><td :class="[ui.td, ui.num]">{{ row.rate_per_liter_rials == null ? '—' : formatRials(row.rate_per_liter_rials) }}</td><td :class="[ui.td, ui.num, 'font-bold']">{{ row.rate_per_liter_rials == null ? 'بدون نرخ' : formatRials(row.amount_rials) }}</td></tr></tbody>
+                </table>
+              </div>
+              <p v-else class="px-4 py-6 text-center text-sm text-slate-500">برای این کامیون در این ماه لیتراژی از فایل سوخت ثبت نشده است.</p>
             </section>
 
             <section class="overflow-hidden rounded-xl border border-slate-200">
@@ -846,9 +965,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
                   <tr v-for="cost in detailReport.equipment_costs" :key="cost.id || `${cost.voucher_id}-${cost.row_number}`" class="hover:bg-slate-50">
                     <td :class="ui.td">{{ formatRoadDateTime(cost.voucher_date) }}</td>
                     <td :class="ui.td">{{ cost.voucher_number || cost.voucher_id }}</td>
-                    <td :class="ui.td">{{ cost.account_title || '—' }}<span v-if="cost.account_code" class="mr-1 text-xs text-slate-400">({{ cost.account_code }})</span></td>
+                    <td :class="ui.td">{{ cost.account_title || '—' }}<span v-if="cost.account_code" class="mr-1 text-xs text-slate-400">({{ cost.account_code }})</span><span v-if="cost.excluded_from_total" class="mr-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">سوخت؛ در جمع محاسبه نشده</span></td>
                     <td :class="ui.td">{{ cost.voucher_description || '—' }}</td>
-                    <td :class="[ui.td, ui.num, 'font-bold text-amber-800']">{{ formatRials(cost.debit) }}</td>
+                    <td :class="[ui.td, ui.num, 'font-bold', cost.excluded_from_total ? 'text-slate-400 line-through' : 'text-amber-800']">{{ formatRials(cost.debit) }}</td>
                     <td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(cost.credit) }}</td>
                   </tr>
                   </tbody>
