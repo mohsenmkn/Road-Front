@@ -13,6 +13,9 @@ const vehicles = ref([])
 const auth = useAuthStore()
 const route = useRoute()
 const section = computed(() => route.path.endsWith('/income') ? 'income' : route.path.endsWith('/costs') ? 'costs' : route.path.endsWith('/fuel') ? 'fuel' : route.path.endsWith('/entry') ? 'entry' : route.path.endsWith('/indirect-costs') ? 'indirect' : 'dashboard')
+const entryMode = ref('single')
+const entryType = ref('income')
+const excelImportType = ref('expense')
 const manualForm = ref({ company_name: '', from_at: '', to_at: '', working_hours: '', revenue_rials: '' })
 const savingManual = ref(false)
 const manualMessage = ref('')
@@ -28,11 +31,17 @@ const fuelPreview = ref(null)
 const fuelBusy = ref(false)
 const fuelMessage = ref('')
 const fuelFailed = ref(false)
+const excelImportFile = ref(null)
+const excelImportInput = ref(null)
+const excelImportPreview = ref(null)
+const excelImportBusy = ref(false)
+const excelImportMessage = ref('')
+const excelImportFailed = ref(false)
+const excelImportPreviewRows = computed(() => [
+  ...(excelImportPreview.value?.rows || []),
+  ...(excelImportPreview.value?.invalid_rows || []),
+].sort((left, right) => left.row_number - right.row_number))
 const report = ref(null)
-const bitaSyncStatus = ref(null)
-const loadingBitaSync = ref(false)
-const bitaSyncError = ref('')
-let bitaSyncPollTimer = null
 const selectedDetailVehicle = ref(null)
 const detailReport = ref(null)
 const loadingVehicleDetail = ref(false)
@@ -73,7 +82,7 @@ const faNumber = (value) => Number(value || 0).toLocaleString('fa-IR')
 const faYear = (value) => Number(value).toLocaleString('fa-IR', { useGrouping: false })
 const money = (value) => (value == null ? '—' : formatRials(value))
 const periodLabel = computed(() => `${months[Number(form.value.month) - 1]} ${faYear(form.value.year)}`)
-const pageTitle = computed(() => ({ income: 'درآمد کامیون‌ها', costs: 'هزینه‌های کامیون‌ها', fuel: 'مدیریت سوخت ناوگان', entry: 'ورود اطلاعات درآمد', indirect: 'مدیریت ضرایب هزینه' }[section.value] || 'داشبورد درآمد و هزینه'))
+const pageTitle = computed(() => ({ income: 'درآمد کامیون‌ها', costs: 'هزینه‌های کامیون‌ها', fuel: 'مدیریت سوخت ناوگان', entry: 'ورود اطلاعات درآمد و هزینه', indirect: 'مدیریت ضرایب هزینه' }[section.value] || 'داشبورد درآمد و هزینه'))
 
 const tabs = computed(() => [
   { key: 'dashboard', label: 'داشبورد', to: '/road-transport/bill-financials', icon: LayoutDashboard },
@@ -265,30 +274,53 @@ async function confirmFuelImport() {
   } finally { fuelBusy.value = false }
 }
 
-async function loadBitaSyncStatus() {
-  try {
-    const response = await roadExpensesService.latestBitaSync()
-    bitaSyncStatus.value = response.data.data || null
-    bitaSyncError.value = ''
-  } catch (e) {
-    bitaSyncError.value = e.response?.data?.message || 'وضعیت آخرین واکشی دریافت نشد.'
-  }
+function manualIncomeRows(rows, imported = false) {
+  return (rows || []).filter((income) => Boolean(income.personnel_code) === imported)
 }
 
-async function syncBillsFromBita() {
-  if (loadingBitaSync.value) return
-  loadingBitaSync.value = true
-  bitaSyncError.value = ''
+function clearExcelImport() {
+  excelImportFile.value = null
+  excelImportPreview.value = null
+  excelImportMessage.value = ''
+  excelImportFailed.value = false
+  if (excelImportInput.value) excelImportInput.value.value = ''
+}
+
+async function previewExcelImport() {
+  if (!excelImportFile.value || excelImportBusy.value) return
+  excelImportBusy.value = true
+  excelImportMessage.value = ''
+  excelImportFailed.value = false
   try {
-    const response = await roadExpensesService.syncBitaBills()
-    bitaSyncStatus.value = response.data.data || null
-    if (bitaSyncStatus.value?.status === 'success') await loadReport()
+    const { data } = excelImportType.value === 'income'
+      ? await roadExpensesService.previewManualIncomes(excelImportFile.value)
+      : await roadExpensesService.previewManualExpenses(excelImportFile.value)
+    excelImportPreview.value = data.data
   } catch (e) {
-    bitaSyncError.value = e.response?.data?.message || 'درخواست واکشی بارنامه‌ها انجام نشد.'
-    await loadBitaSyncStatus()
-  } finally {
-    loadingBitaSync.value = false
-  }
+    excelImportPreview.value = null
+    excelImportFailed.value = true
+    excelImportMessage.value = Object.values(e.response?.data?.errors || {})[0]?.[0] || e.response?.data?.message || `پیش‌نمایش فایل ${excelImportType.value === 'income' ? 'درآمد' : 'هزینه'} انجام نشد.`
+  } finally { excelImportBusy.value = false }
+}
+
+async function confirmExcelImport() {
+  if (!excelImportFile.value || !excelImportPreview.value || excelImportPreview.value.invalid_rows?.length || excelImportBusy.value) return
+  excelImportBusy.value = true
+  excelImportMessage.value = ''
+  excelImportFailed.value = false
+  try {
+    const { data } = excelImportType.value === 'income'
+      ? await roadExpensesService.importManualIncomes(excelImportFile.value)
+      : await roadExpensesService.importManualExpenses(excelImportFile.value)
+    const total = excelImportType.value === 'income' ? data.data.total_revenue_rials : data.data.total_amount_rials
+    const successMessage = `${faNumber(data.data.rows)} ردیف ${excelImportType.value === 'income' ? 'درآمد' : 'هزینه'} ثبت شد؛ جمع ${formatRials(total)} ریال.`
+    clearExcelImport()
+    excelImportMessage.value = successMessage
+    await loadReport()
+  } catch (e) {
+    excelImportFailed.value = true
+    excelImportMessage.value = Object.values(e.response?.data?.errors || {})[0]?.[0] || e.response?.data?.message || `ثبت فایل ${excelImportType.value === 'income' ? 'درآمد' : 'هزینه'} انجام نشد.`
+  } finally { excelImportBusy.value = false }
 }
 
 function selectAndLoad() {
@@ -442,18 +474,11 @@ onMounted(() => {
   else if (section.value === 'fuel') loadFuelRates()
   else {
     loadVehicles()
-    if (auth.can('road_expenses.read')) loadBitaSyncStatus()
   }
   window.addEventListener('keydown', onKeydown)
-  if (auth.can('road_expenses.read')) {
-    bitaSyncPollTimer = window.setInterval(() => {
-      if (section.value === 'dashboard') loadBitaSyncStatus()
-    }, 30000)
-  }
 })
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
-  if (bitaSyncPollTimer) window.clearInterval(bitaSyncPollTimer)
 })
 </script>
 
@@ -551,34 +576,6 @@ onBeforeUnmount(() => {
       </section>
 
       <!-- داشبورد: جدول ناوگان -->
-      <section v-if="section === 'dashboard'" :class="ui.card" aria-label="واکشی بارنامه از بیتا">
-        <div :class="ui.cardHead">
-          <div>
-            <h2 class="text-base font-extrabold text-slate-900">واکشی بارنامه‌ها از بیتا</h2>
-            <p class="mt-1 text-xs text-slate-500">بارنامه‌های ناوگان پیلسان از ابتدای ماه جاری تا امروز دریافت و در سامانه به‌روزرسانی می‌شوند.</p>
-          </div>
-          <button v-if="auth.can('road_bills.sync')" type="button" :disabled="loadingBitaSync || bitaSyncStatus?.status === 'running'" class="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-blue-800 disabled:opacity-50" @click="syncBillsFromBita">
-            <RefreshCw :size="16" :class="(loadingBitaSync || bitaSyncStatus?.status === 'running') && 'animate-spin'" />
-            {{ loadingBitaSync || bitaSyncStatus?.status === 'running' ? 'در حال واکشی…' : 'واکشی از بیتا' }}
-          </button>
-        </div>
-        <p class="px-5 pt-3 text-xs text-slate-500 sm:px-6">واکشی خودکار هر روز ساعت {{ bitaSyncStatus?.daily_schedule_at || '02:00' }} به وقت تهران انجام می‌شود؛ نتیجهٔ آخرین اجرا هر ۳۰ ثانیه تازه می‌شود.</p>
-        <div class="space-y-3 p-5 sm:px-6">
-          <div v-if="bitaSyncStatus" class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-            <span class="rounded-full px-3 py-1 text-xs font-bold" :class="bitaSyncStatus.status === 'success' ? 'bg-emerald-100 text-emerald-800' : bitaSyncStatus.status === 'running' ? 'bg-blue-100 text-blue-800' : 'bg-red-100 text-red-800'">
-              {{ bitaSyncStatus.status === 'success' ? 'آخرین واکشی موفق' : bitaSyncStatus.status === 'running' ? 'واکشی در حال اجرا' : 'آخرین واکشی ناموفق' }}
-            </span>
-            <span class="text-slate-600">شروع: {{ formatRoadDateTime(bitaSyncStatus.started_at) }}</span>
-            <span v-if="bitaSyncStatus.finished_at" class="text-slate-600">پایان: {{ formatRoadDateTime(bitaSyncStatus.finished_at) }}</span>
-            <span class="text-slate-600">نوع اجرا: {{ bitaSyncStatus.triggered_by ? 'درخواست دستی' : bitaSyncStatus.output?.includes('واکشی خودکار روزانه') ? 'زمان‌بندی روزانه' : 'اجرای سیستمی' }}</span>
-          </div>
-          <p v-else-if="!bitaSyncError" class="text-sm text-slate-500">هنوز واکشی‌ای از این صفحه انجام نشده است.</p>
-          <pre v-if="bitaSyncStatus?.output" class="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-6 text-slate-700" dir="auto">{{ bitaSyncStatus.output }}</pre>
-          <p v-if="bitaSyncStatus?.error" class="rounded-lg bg-red-50 px-3 py-2 text-sm leading-6 text-red-800" dir="auto">{{ bitaSyncStatus.error }}</p>
-          <p v-if="bitaSyncError" role="alert" class="text-sm text-red-700">{{ bitaSyncError }}</p>
-        </div>
-      </section>
-
       <section v-if="section === 'dashboard'" :class="ui.card">
         <div :class="ui.cardHead">
           <div>
@@ -680,6 +677,8 @@ onBeforeUnmount(() => {
         <p v-if="fuelMessage" role="status" class="mx-5 mb-4 rounded-lg px-3 py-2 text-sm" :class="fuelFailed ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800'">{{ fuelMessage }}</p>
       </section>
 
+
+
       <section v-if="section === 'costs' && selectedVehicle && report?.fuel" :class="ui.card">
         <div :class="ui.cardHead"><div><h2 class="text-base font-extrabold text-slate-900">هزینه سوخت {{ selectedVehicle.vehicle_code }} در {{ periodLabel }}</h2><p class="mt-1 text-xs text-slate-500">محاسبه بر اساس لیتراژ ثبت‌شده و نرخ همان روز</p></div><strong class="text-sm font-black text-amber-900">{{ formatRials(report.fuel.total_rials) }} ریال</strong></div>
         <div class="flex flex-wrap gap-x-6 gap-y-2 p-5 text-sm"><span>مصرف: {{ faNumber(report.fuel.total_liters) }} لیتر</span><span v-if="report.fuel.unpriced_days" class="text-rose-700">{{ faNumber(report.fuel.unpriced_days) }} روز بدون نرخ</span></div>
@@ -696,33 +695,18 @@ onBeforeUnmount(() => {
         </dl>
       </section>
 
-      <section v-if="section === 'costs' && selectedVehicle" :class="ui.card">
-        <div :class="ui.cardHead">
-          <div><h2 class="text-base font-extrabold text-slate-900">ثبت هزینهٔ دستی</h2><p class="mt-1 text-xs text-slate-500">هزینه برای {{ selectedVehicle.vehicle_code }} · {{ periodLabel }} ثبت می‌شود و در جمع هزینه‌های همین ماه می‌آید.</p></div>
-          <strong class="text-sm font-black tabular-nums text-amber-900">جمع هزینه‌های دستی: {{ formatRials(report?.totals?.manual_expense_rials) }} ریال</strong>
-        </div>
-        <form v-if="auth.can('road_manual_income.create')" class="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4" @submit.prevent="saveManualExpense">
-          <label class="text-xs font-semibold text-slate-700">موضوع هزینه<input v-model.trim="manualExpenseForm.subject" required maxlength="150" :class="ui.field" placeholder="مثلاً تعمیرات یا عوارض" /></label>
-          <div><label for="vpd-manual-expense-date" class="text-xs font-semibold text-slate-700">تاریخ هزینه</label><DatePicker id="manual-expense-date" v-model="manualExpenseForm.spent_at" required class="road-date-picker mt-1.5 block w-full" format="YYYY-MM-DD" display-format="jYYYY/jMM/jDD" type="date" locale="fa" :auto-submit="true" :convert-numbers="true" :input-class="'road-date-input'" color="#b45309" /></div>
-          <label class="text-xs font-semibold text-slate-700">مبلغ (ریال)<input v-model="manualExpenseForm.amount_rials" required type="number" min="1" step="1" inputmode="numeric" :class="ui.field" /></label>
-          <label class="text-xs font-semibold text-slate-700 sm:col-span-2 lg:col-span-1">توضیحات<input v-model.trim="manualExpenseForm.description" maxlength="2000" :class="ui.field" placeholder="اختیاری" /></label>
-          <div class="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-4">
-            <button type="submit" :disabled="savingManualExpense" class="rounded-lg bg-amber-700 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-amber-800 disabled:opacity-50">{{ savingManualExpense ? 'در حال ثبت…' : 'ثبت هزینه' }}</button>
-            <span v-if="manualExpenseMessage" role="status" class="rounded-lg px-3 py-2 text-xs font-bold" :class="manualExpenseFailed ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800'">{{ manualExpenseMessage }}</span>
-          </div>
-        </form>
-        <p v-else class="px-5 py-4 text-sm text-slate-500">برای ثبت هزینهٔ دستی، دسترسی ثبت اطلاعات درآمد دستی لازم است.</p>
-        <div v-if="report?.manual_expenses?.length" class="border-t border-slate-200 p-5">
-          <h3 class="mb-3 font-extrabold text-slate-900">هزینه‌های دستی ثبت‌شده در {{ periodLabel }}</h3>
-          <div class="overflow-x-auto rounded-xl border border-slate-200"><table :class="[ui.table, 'min-w-[680px]']">
-            <thead><tr><th :class="ui.th">موضوع</th><th :class="ui.th">تاریخ</th><th :class="ui.th">توضیحات</th><th :class="[ui.th, 'text-left']">مبلغ (ریال)</th></tr></thead>
-            <tbody class="divide-y divide-slate-100"><tr v-for="expense in report.manual_expenses" :key="expense.id"><td :class="[ui.td, 'font-semibold']">{{ expense.subject }}</td><td :class="ui.td">{{ formatRoadDateTime(expense.spent_at) }}</td><td :class="ui.td">{{ expense.description || '—' }}</td><td :class="[ui.td, ui.num, 'font-bold text-amber-900']">{{ formatRials(expense.amount_rials) }}</td></tr></tbody>
-            <tfoot><tr class="border-t-2 border-slate-200 bg-amber-50"><th colspan="3" class="px-4 py-3 text-right font-extrabold">جمع هزینه‌های دستی</th><td :class="[ui.td, ui.num, 'font-black text-amber-900']">{{ formatRials(report.totals.manual_expense_rials) }}</td></tr></tfoot>
-          </table></div>
-        </div>
-      </section>
+
 
       <!-- هزینه‌ها: تجهیز -->
+      <section v-if="section === 'costs' && selectedVehicle && report?.manual_expenses?.length" :class="ui.card">
+        <div :class="ui.cardHead"><div><h2 class="text-base font-extrabold text-slate-900">هزینه‌های دستی ثبت‌شده در {{ periodLabel }}</h2></div><strong class="text-sm font-black tabular-nums text-amber-900">جمع هزینه‌های دستی: {{ formatRials(report.totals.manual_expense_rials) }} ریال</strong></div>
+        <div class="overflow-x-auto p-5"><table :class="[ui.table, 'min-w-[680px]']">
+          <thead><tr><th :class="ui.th">موضوع</th><th :class="ui.th">تاریخ</th><th :class="ui.th">توضیحات</th><th :class="[ui.th, 'text-left']">مبلغ (ریال)</th></tr></thead>
+          <tbody class="divide-y divide-slate-100"><tr v-for="expense in report.manual_expenses" :key="expense.id"><td :class="[ui.td, 'font-semibold']">{{ expense.subject }}</td><td :class="ui.td">{{ formatRoadDateTime(expense.spent_at) }}</td><td :class="ui.td">{{ expense.description || '—' }}</td><td :class="[ui.td, ui.num, 'font-bold text-amber-900']">{{ formatRials(expense.amount_rials) }}</td></tr></tbody>
+          <tfoot><tr class="border-t-2 border-slate-200 bg-amber-50"><th colspan="3" class="px-4 py-3 text-right font-extrabold">جمع هزینه‌های دستی</th><td :class="[ui.td, ui.num, 'font-black text-amber-900']">{{ formatRials(report.totals.manual_expense_rials) }}</td></tr></tfoot>
+        </table></div>
+      </section>
+
       <section v-if="section === 'costs' && report?.equipment" :class="ui.card">
         <div :class="ui.cardHead">
           <div>
@@ -812,10 +796,20 @@ onBeforeUnmount(() => {
       <!-- ورود اطلاعات -->
       <section v-if="section === 'entry' && auth.can('road_manual_income.create')" :class="ui.card">
         <div class="border-b border-slate-100 px-5 py-4 sm:px-6">
-          <h2 class="text-base font-extrabold text-slate-900">ثبت درآمد بدون بارنامه</h2>
-          <p class="mt-1 text-xs text-slate-500">این درآمد برای کامیون {{ selectedVehicle.vehicle_code }} <span v-if="selectedVehicle.plate" class="plate mr-1">{{ selectedVehicle.plate }}</span> ثبت می‌شود.</p>
+          <h2 class="text-base font-extrabold text-slate-900">ثبت اطلاعات درآمد و هزینه</h2>
+          <p class="mt-1 text-xs text-slate-500">اطلاعات برای کامیون {{ selectedVehicle.vehicle_code }} <span v-if="selectedVehicle.plate" class="plate mr-1">{{ selectedVehicle.plate }}</span> ثبت می‌شود.</p>
         </div>
-        <form class="grid gap-x-4 gap-y-5 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-3" @submit.prevent="saveManualIncome">
+        <div class="flex gap-1 border-b border-slate-100 px-4" role="tablist" aria-label="نوع ورود اطلاعات">
+          <button type="button" role="tab" :aria-selected="entryMode === 'single'" class="border-b-2 px-4 py-3 text-sm font-bold" :class="entryMode === 'single' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500'" @click="entryMode = 'single'; clearExcelImport()">ورود اطلاعات تکی</button>
+          <button type="button" role="tab" :aria-selected="entryMode === 'excel'" class="border-b-2 px-4 py-3 text-sm font-bold" :class="entryMode === 'excel' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500'" @click="entryMode = 'excel'">ورود اطلاعات از اکسل</button>
+        </div>
+        <div v-if="entryMode === 'single'">
+          <div class="p-5 pb-0 sm:px-6">
+          <label class="block max-w-xs text-xs font-semibold text-slate-700">نوع اطلاعات
+            <select v-model="entryType" :class="ui.field"><option value="income">درآمد</option><option value="expense">هزینه</option></select>
+          </label>
+        </div>
+        <form v-if="entryType === 'income'" class="grid gap-x-4 gap-y-5 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-3" @submit.prevent="saveManualIncome">
           <label class="text-xs font-semibold text-slate-700 sm:col-span-2 lg:col-span-1">نام شرکت<input v-model.trim="manualForm.company_name" required maxlength="150" :class="ui.field" /></label>
           <div><label for="vpd-manual-income-from" class="text-xs font-semibold text-slate-700">از تاریخ و ساعت</label><DatePicker id="manual-income-from" v-model="manualForm.from_at" required class="road-date-picker mt-1.5 block w-full" format="YYYY-MM-DD HH:mm:ss" display-format="jYYYY/jMM/jDD HH:mm" type="datetime" locale="fa" :auto-submit="true" :wrapper-submit="true" :convert-numbers="true" :input-class="'road-date-input'" color="#b45309" /></div>
           <div><label for="vpd-manual-income-to" class="text-xs font-semibold text-slate-700">تا تاریخ و ساعت</label><DatePicker id="manual-income-to" v-model="manualForm.to_at" required class="road-date-picker mt-1.5 block w-full" format="YYYY-MM-DD HH:mm:ss" display-format="jYYYY/jMM/jDD HH:mm" type="datetime" locale="fa" :auto-submit="true" :wrapper-submit="true" :convert-numbers="true" :input-class="'road-date-input'" color="#b45309" /></div>
@@ -830,6 +824,39 @@ onBeforeUnmount(() => {
             <span v-if="manualMessage" role="status" class="rounded-lg px-3 py-2 text-xs font-bold" :class="manualFailed ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800'">{{ manualMessage }}</span>
           </div>
         </form>
+        <form v-else class="grid gap-4 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-4" @submit.prevent="saveManualExpense">
+          <label class="text-xs font-semibold text-slate-700">موضوع هزینه<input v-model.trim="manualExpenseForm.subject" required maxlength="150" :class="ui.field" placeholder="مثلاً تعمیرات یا عوارض" /></label>
+          <div><label for="manual-expense-date" class="text-xs font-semibold text-slate-700">تاریخ هزینه</label><DatePicker id="manual-expense-date" v-model="manualExpenseForm.spent_at" required class="road-date-picker mt-1.5 block w-full" format="YYYY-MM-DD" display-format="jYYYY/jMM/jDD" type="date" locale="fa" :auto-submit="true" :convert-numbers="true" :input-class="'road-date-input'" color="#b45309" /></div>
+          <label class="text-xs font-semibold text-slate-700">مبلغ (ریال)<input v-model="manualExpenseForm.amount_rials" required type="number" min="1" step="1" inputmode="numeric" :class="ui.field" /></label>
+          <label class="text-xs font-semibold text-slate-700">توضیحات<input v-model.trim="manualExpenseForm.description" maxlength="2000" :class="ui.field" placeholder="اختیاری" /></label>
+          <div class="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-4">
+            <button type="submit" :disabled="savingManualExpense" class="rounded-lg bg-amber-700 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-amber-800 disabled:opacity-50">{{ savingManualExpense ? 'در حال ثبت…' : 'ثبت هزینه' }}</button>
+            <span v-if="manualExpenseMessage" role="status" class="rounded-lg px-3 py-2 text-xs font-bold" :class="manualExpenseFailed ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800'">{{ manualExpenseMessage }}</span>
+          </div>
+        </form>
+        </div>
+        <div v-else class="space-y-5 p-5 sm:p-6">
+          <div class="grid gap-4 sm:grid-cols-2">
+            <label class="text-xs font-semibold text-slate-700">نوع اطلاعات فایل
+              <select v-model="excelImportType" :class="ui.field" @change="clearExcelImport"><option value="expense">هزینه</option><option value="income">درآمد</option></select>
+            </label>
+            <label class="text-xs font-semibold text-slate-700">فایل اکسل
+              <input ref="excelImportInput" :key="excelImportType" type="file" accept=".xlsx,.xls,.csv" required class="mt-2 block w-full text-sm text-slate-600 file:ml-3 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2" @change="excelImportFile = $event.target.files?.[0] || null; excelImportPreview = null; excelImportMessage = ''" />
+            </label>
+          </div>
+          <p class="text-xs leading-6 text-slate-500">ترتیب ستون‌ها: {{ excelImportType === 'income' ? 'تاریخ درآمد، کد کامیون، کد پرسنلی، مبلغ درآمد به ریال، توضیحات درآمد' : 'تاریخ هزینه، کد کامیون، مبلغ هزینه به ریال، توضیحات' }}. فایل xlsx، xls یا csv با سطر عنوان هم پذیرفته می‌شود.</p>
+          <button type="button" :disabled="excelImportBusy || !excelImportFile" class="rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50" @click="previewExcelImport">{{ excelImportBusy ? 'در حال بررسی…' : 'پیش‌نمایش فایل' }}</button>
+          <div v-if="excelImportPreview" class="rounded-xl border border-slate-200 p-4">
+            <div class="flex flex-wrap gap-x-6 gap-y-2 text-sm"><span>{{ faNumber(excelImportPreview.row_count) }} ردیف فایل</span><span>{{ faNumber(excelImportPreview.valid_count) }} ردیف معتبر</span><span>{{ faNumber(excelImportPreview.vehicle_count) }} کامیون</span><strong class="text-amber-900">جمع {{ excelImportType === 'income' ? 'درآمدها' : 'هزینه‌ها' }}ی معتبر: {{ formatRials(excelImportType === 'income' ? excelImportPreview.total_revenue_rials : excelImportPreview.total_amount_rials) }} ریال</strong></div>
+            <div v-if="excelImportPreviewRows.length" class="mt-4 max-h-80 overflow-auto rounded-lg border border-slate-200">
+              <table :class="[ui.table, 'min-w-[760px]']"><thead><tr><th :class="ui.th">ردیف</th><th :class="ui.th">تاریخ</th><th :class="ui.th">کد کامیون</th><th v-if="excelImportType === 'income'" :class="ui.th">کد پرسنلی</th><th :class="ui.th">پلاک</th><th :class="[ui.th, 'text-left']">مبلغ (ریال)</th><th :class="ui.th">توضیحات / خطا</th></tr></thead>
+                <tbody class="divide-y divide-slate-100"><tr v-for="row in excelImportPreviewRows" :key="row.row_number" :class="row.error ? 'bg-rose-50' : ''"><td :class="ui.td">{{ faNumber(row.row_number) }}</td><td :class="ui.td">{{ row.spent_at || row.income_date ? formatRoadDateTime(row.spent_at || row.income_date) : '—' }}</td><td :class="ui.td">{{ row.vehicle_code ?? '—' }}</td><td v-if="excelImportType === 'income'" :class="ui.td">{{ row.personnel_code ?? '—' }}</td><td :class="ui.td">{{ row.plate || '—' }}</td><td :class="[ui.td, ui.num]">{{ row.amount_rials == null ? '—' : formatRials(row.amount_rials) }}</td><td :class="[ui.td, row.error ? 'text-rose-700' : '']">{{ row.error || row.description || '—' }}</td></tr></tbody>
+              </table>
+            </div>
+            <div class="mt-4 flex flex-wrap items-center gap-3"><button type="button" :disabled="excelImportBusy || !excelImportPreview.valid_count || excelImportPreview.invalid_rows?.length" class="rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50" @click="confirmExcelImport">{{ excelImportBusy ? 'در حال ثبت…' : 'تأیید و ثبت نهایی' }}</button><button type="button" :disabled="excelImportBusy" class="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-600 disabled:opacity-50" @click="clearExcelImport">لغو فایل</button><span v-if="excelImportPreview.invalid_rows?.length" class="text-sm font-semibold text-rose-700">خطاهای فایل را اصلاح و مجدداً پیش‌نمایش کنید.</span></div>
+          </div>
+          <p v-if="excelImportMessage" role="status" class="rounded-lg px-3 py-2 text-sm" :class="excelImportFailed ? 'bg-rose-50 text-rose-800' : 'bg-emerald-50 text-emerald-800'">{{ excelImportMessage }}</p>
+        </div>
       </section>
 
       <!-- درآمدها -->
@@ -873,7 +900,7 @@ onBeforeUnmount(() => {
               </tfoot>
             </table>
           </div>
-          <div v-if="report?.manual_incomes?.length" class="border-t border-slate-200 p-5 sm:p-6">
+          <div v-if="manualIncomeRows(report?.manual_incomes).length" class="border-t border-slate-200 p-5 sm:p-6">
             <h3 class="mb-3 font-extrabold text-slate-900">درآمدهای ثبت‌شده بدون بارنامه</h3>
             <div class="overflow-x-auto rounded-xl border border-slate-200">
               <table :class="[ui.table, 'min-w-[700px]']">
@@ -881,7 +908,7 @@ onBeforeUnmount(() => {
                   <th :class="ui.th">شرکت</th><th :class="ui.th">از</th><th :class="ui.th">تا</th><th :class="ui.th">مدت کار</th><th :class="[ui.th, 'text-left']">درآمد (ریال)</th>
                 </tr></thead>
                 <tbody class="divide-y divide-slate-100">
-                <tr v-for="income in report.manual_incomes" :key="income.id">
+                <tr v-for="income in manualIncomeRows(report.manual_incomes)" :key="income.id">
                   <td :class="[ui.td, 'font-semibold']"><span class="ml-2 rounded-full bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800">دستی</span>{{ income.company_name }}</td>
                   <td :class="ui.td">{{ formatRoadDateTime(income.from_at) }}</td>
                   <td :class="ui.td">{{ formatRoadDateTime(income.to_at) }}</td>
@@ -891,6 +918,13 @@ onBeforeUnmount(() => {
                 </tbody>
               </table>
             </div>
+          </div>
+          <div v-if="manualIncomeRows(report?.manual_incomes, true).length" class="border-t border-slate-200 p-5 sm:p-6">
+            <h3 class="mb-3 font-extrabold text-slate-900">درآمدهای واردشده از اکسل</h3>
+            <div class="overflow-x-auto rounded-xl border border-slate-200"><table :class="[ui.table, 'min-w-[700px]']">
+              <thead><tr><th :class="ui.th">تاریخ درآمد</th><th :class="ui.th">کد پرسنلی</th><th :class="ui.th">توضیحات درآمد</th><th :class="[ui.th, 'text-left']">مبلغ (ریال)</th></tr></thead>
+              <tbody class="divide-y divide-slate-100"><tr v-for="income in manualIncomeRows(report.manual_incomes, true)" :key="income.id"><td :class="ui.td">{{ formatRoadDateTime(income.from_at) }}</td><td :class="ui.td">{{ income.personnel_code }}</td><td :class="ui.td">{{ income.description || '—' }}</td><td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(income.revenue_rials) }}</td></tr></tbody>
+            </table></div>
           </div>
         </template>
       </section>
@@ -1003,7 +1037,27 @@ onBeforeUnmount(() => {
               <p v-else class="px-4 py-8 text-center text-sm text-slate-500">بارنامه‌ای برای این دوره ثبت نشده است.</p>
             </section>
 
-            <section v-if="detailReport.manual_incomes?.length" class="overflow-hidden rounded-xl border border-slate-200">
+            <section v-if="detailReport.manual_expenses?.length" class="overflow-hidden rounded-xl border border-amber-200">
+              <div class="flex flex-wrap items-center justify-between gap-3 border-b border-amber-100 bg-amber-50 px-4 py-3">
+                <h3 class="font-extrabold text-amber-950">هزینه‌های ثبت‌شدهٔ دستی و اکسل</h3>
+                <strong class="text-sm font-black tabular-nums text-amber-900">جمع: {{ formatRials(detailReport.totals?.manual_expense_rials) }} ریال</strong>
+              </div>
+              <div class="overflow-x-auto">
+                <table :class="[ui.table, 'min-w-[650px]']">
+                  <thead><tr><th :class="ui.th">عنوان</th><th :class="ui.th">تاریخ</th><th :class="ui.th">توضیحات</th><th :class="[ui.th, 'text-left']">مبلغ (ریال)</th></tr></thead>
+                  <tbody class="divide-y divide-slate-100">
+                    <tr v-for="expense in detailReport.manual_expenses" :key="expense.id">
+                      <td :class="[ui.td, 'font-semibold']">{{ expense.subject || 'هزینهٔ ثبت‌شده' }}</td>
+                      <td :class="ui.td">{{ formatRoadDateTime(expense.spent_at) }}</td>
+                      <td :class="ui.td">{{ expense.description || '—' }}</td>
+                      <td :class="[ui.td, ui.num, 'font-bold text-amber-900']">{{ formatRials(expense.amount_rials) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <section v-if="manualIncomeRows(detailReport.manual_incomes).length" class="overflow-hidden rounded-xl border border-slate-200">
               <div class="border-b border-slate-100 px-4 py-3"><h3 class="font-extrabold text-slate-900">درآمدهای ثبت‌شده بدون بارنامه</h3></div>
               <div class="overflow-x-auto">
                 <table :class="[ui.table, 'min-w-[650px]']">
@@ -1011,7 +1065,7 @@ onBeforeUnmount(() => {
                     <th :class="ui.th">شرکت</th><th :class="ui.th">از</th><th :class="ui.th">تا</th><th :class="ui.th">مدت کار</th><th :class="[ui.th, 'text-left']">درآمد (ریال)</th>
                   </tr></thead>
                   <tbody class="divide-y divide-slate-100">
-                  <tr v-for="income in detailReport.manual_incomes" :key="income.id">
+                  <tr v-for="income in manualIncomeRows(detailReport.manual_incomes)" :key="income.id">
                     <td :class="ui.td">{{ income.company_name }}</td>
                     <td :class="ui.td">{{ formatRoadDateTime(income.from_at) }}</td>
                     <td :class="ui.td">{{ formatRoadDateTime(income.to_at) }}</td>
@@ -1021,6 +1075,13 @@ onBeforeUnmount(() => {
                   </tbody>
                 </table>
               </div>
+            </section>
+            <section v-if="manualIncomeRows(detailReport.manual_incomes, true).length" class="overflow-hidden rounded-xl border border-slate-200">
+              <div class="border-b border-slate-100 px-4 py-3"><h3 class="font-extrabold text-slate-900">درآمدهای واردشده از اکسل</h3></div>
+              <div class="overflow-x-auto"><table :class="[ui.table, 'min-w-[650px]']">
+                <thead><tr><th :class="ui.th">تاریخ</th><th :class="ui.th">کد پرسنلی</th><th :class="ui.th">توضیحات</th><th :class="[ui.th, 'text-left']">مبلغ (ریال)</th></tr></thead>
+                <tbody class="divide-y divide-slate-100"><tr v-for="income in manualIncomeRows(detailReport.manual_incomes, true)" :key="income.id"><td :class="ui.td">{{ formatRoadDateTime(income.from_at) }}</td><td :class="ui.td">{{ income.personnel_code }}</td><td :class="ui.td">{{ income.description || '—' }}</td><td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(income.revenue_rials) }}</td></tr></tbody>
+              </table></div>
             </section>
           </div>
         </div>
