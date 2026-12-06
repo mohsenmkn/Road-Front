@@ -730,7 +730,7 @@ onBeforeUnmount(() => {
               <td :class="[ui.td, 'font-semibold']">{{ cost.voucher_number || cost.voucher_id }}</td>
               <td :class="ui.td">{{ cost.row_number }}</td>
               <td :class="ui.td">{{ cost.account_title || '—' }}<span v-if="cost.account_code" class="mr-1 text-xs text-slate-400">({{ cost.account_code }})</span><span v-if="cost.excluded_from_total" class="mr-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">سوخت؛ در جمع محاسبه نشده</span></td>
-              <td :class="[ui.td, 'max-w-xs truncate']" :title="cost.voucher_description">{{ cost.voucher_description || '—' }}</td>
+              <td :class="[ui.td, 'max-w-xs truncate']" :title="cost.voucher_description">{{ cost.voucher_description || '—' }}<span v-if="cost.excluded_from_income_total" class="mr-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">در جمع درآمد لحاظ نشده</span></td>
               <td :class="[ui.td, ui.num, 'font-bold', cost.excluded_from_total ? 'text-slate-400 line-through' : 'text-amber-900']">{{ formatRials(cost.debit) }}</td>
               <td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(cost.credit) }}</td>
             </tr>
@@ -1000,7 +1000,7 @@ onBeforeUnmount(() => {
                     <td :class="ui.td">{{ formatRoadDateTime(cost.voucher_date) }}</td>
                     <td :class="ui.td">{{ cost.voucher_number || cost.voucher_id }}</td>
                     <td :class="ui.td">{{ cost.account_title || '—' }}<span v-if="cost.account_code" class="mr-1 text-xs text-slate-400">({{ cost.account_code }})</span><span v-if="cost.excluded_from_total" class="mr-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">سوخت؛ در جمع محاسبه نشده</span></td>
-                    <td :class="ui.td">{{ cost.voucher_description || '—' }}</td>
+                    <td :class="ui.td">{{ cost.voucher_description || '—' }}<span v-if="cost.excluded_from_income_total" class="mr-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">در جمع درآمد لحاظ نشده</span></td>
                     <td :class="[ui.td, ui.num, 'font-bold', cost.excluded_from_total ? 'text-slate-400 line-through' : 'text-amber-800']">{{ formatRials(cost.debit) }}</td>
                     <td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(cost.credit) }}</td>
                   </tr>
