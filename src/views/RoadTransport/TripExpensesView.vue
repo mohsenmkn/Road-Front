@@ -165,7 +165,6 @@ onMounted(load)
                   <div class="te-vehicle-heading">
                     <span v-if="trip.vehicle_plate" class="te-plate">
                       <span class="te-plate-text">{{ trip.vehicle_plate }}</span>
-                      <span class="te-plate-strip">ایران</span>
                     </span>
                     <span v-else class="te-noplate">پلاک ثبت نشده</span>
                     <span v-if="trip.vehicle_code" class="te-code-chip">کد کشنده {{ trip.vehicle_code }}</span>
@@ -515,15 +514,6 @@ onMounted(load)
   background: #fff;
 }
 .te-plate-text { padding: 0.2rem 0.75rem; font-size: 1.05rem; font-weight: 800; letter-spacing: 0.06em; color: var(--te-ink); }
-.te-plate-strip {
-  display: grid;
-  place-items: center;
-  padding: 0 0.45rem;
-  background: #1d4f9c;
-  color: #fff;
-  font-size: 0.6rem;
-  font-weight: 700;
-}
 
 /* مسیر مبدأ به مقصد */
 .te-route { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; font-weight: 600; }

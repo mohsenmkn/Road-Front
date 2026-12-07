@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   AlertCircle, ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight,
-  Eye, FileText, LayoutDashboard, PenLine, RefreshCw, Search, TrendingUp, Truck, Wallet, X,
+  FileText, LayoutDashboard, PenLine, RefreshCw, Search, TrendingUp, Truck, Wallet, X,
 } from 'lucide-vue-next'
 import { roadExpensesService } from '@/services/roadExpensesService'
 import { useAuthStore } from '@/stores/auth'
@@ -120,7 +120,6 @@ const manualRevenuePreview = computed(() => {
 const fleetColumns = [
   { key: 'vehicle_code', label: 'کد کامیون', type: 'number' },
   { key: 'plate', label: 'پلاک', type: 'text' },
-  { key: 'driver', label: 'راننده', type: 'text' },
   { key: 'revenue_rials', label: 'درآمد کل', type: 'number' },
   { key: 'salary_rials', label: 'هزینه کامل حقوق', type: 'number' },
   { key: 'equipment_costs_rials', label: 'هزینه تجهیز', type: 'number' },
@@ -599,9 +598,9 @@ onBeforeUnmount(() => {
             <table :class="[ui.table, 'min-w-[1200px]']">
               <thead>
               <tr class="text-xs font-bold">
-                <th colspan="4" class="bg-white" />
-                <th colspan="5" class="border-b-2 border-amber-500 bg-white px-4 pb-1.5 pt-3 text-center text-amber-800">هزینه‌ها</th>
                 <th colspan="3" class="bg-white" />
+                <th colspan="5" class="border-b-2 border-amber-500 bg-white px-4 pb-1.5 pt-3 text-center text-amber-800">هزینه‌ها</th>
+                <th colspan="2" class="bg-white" />
               </tr>
               <tr>
                 <th
@@ -615,18 +614,17 @@ onBeforeUnmount(() => {
                     {{ column.label }}<component :is="sortIcon(column.key)" :size="13" :class="fleetSort.key === column.key ? 'text-emerald-700' : 'text-slate-300'" aria-hidden="true" />
                   </button>
                 </th>
-                <th :class="ui.th">جزئیات</th>
               </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
               <tr v-for="vehicle in visibleFleetVehicles" :key="vehicle.vehicle_code" class="group cursor-pointer transition hover:bg-slate-50" @click="openVehicleDetails(vehicle)">
                 <td :class="[ui.td, 'sticky right-0 bg-white font-extrabold tabular-nums text-slate-900 group-hover:bg-slate-50']">{{ vehicle.vehicle_code }}</td>
                 <td :class="ui.td"><span v-if="vehicle.plate" class="plate">{{ vehicle.plate }}</span><span v-else class="text-slate-400">—</span></td>
-                <td :class="ui.td">{{ vehicle.driver || '—' }}<span v-if="vehicle.personnel_code" class="mr-1.5 text-xs text-slate-400">({{ vehicle.personnel_code }})</span></td>
                 <td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(vehicle.revenue_rials) }}</td>
                 <td :class="[ui.td, ui.num]">{{ money(vehicle.salary_rials) }}</td>
                 <td :class="[ui.td, ui.num]">{{ money(vehicle.equipment_costs_rials) }}</td>
                 <td :class="[ui.td, ui.num]">{{ formatRials(vehicle.fuel_cost_rials) }}</td>
+                <td :class="[ui.td, ui.num]">{{ formatRials(vehicle.manual_expense_rials) }}</td>
                 <td :class="[ui.td, ui.num]">
                   <span v-if="vehicle.expense_rials == null" class="rounded-md bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800" title="هزینه این کامیون هنوز کامل دریافت نشده است">ناقص</span>
                   <span v-else class="font-semibold text-amber-900">{{ formatRials(vehicle.expense_rials) }}</span>
@@ -636,9 +634,6 @@ onBeforeUnmount(() => {
                   <span v-else dir="ltr" class="inline-block rounded-md px-2 py-1 text-xs font-extrabold" :class="Number(vehicle.net_rials) >= 0 ? 'bg-emerald-50 text-emerald-800' : 'bg-rose-50 text-rose-700'">{{ formatRials(vehicle.net_rials) }}</span>
                 </td>
                 <td :class="[ui.td, ui.num]">{{ faNumber(vehicle.bill_count) }}</td>
-                <td :class="ui.td">
-                  <button type="button" class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600" :aria-label="`نمایش جزئیات کامیون ${vehicle.vehicle_code}`" @click.stop="openVehicleDetails(vehicle)"><Eye :size="15" />جزئیات</button>
-                </td>
               </tr>
               </tbody>
             </table>
@@ -732,7 +727,7 @@ onBeforeUnmount(() => {
               <td :class="ui.td">{{ cost.account_title || '—' }}<span v-if="cost.account_code" class="mr-1 text-xs text-slate-400">({{ cost.account_code }})</span><span v-if="cost.excluded_from_total" class="mr-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">سوخت؛ در جمع محاسبه نشده</span></td>
               <td :class="[ui.td, 'max-w-xs truncate']" :title="cost.voucher_description">{{ cost.voucher_description || '—' }}<span v-if="cost.excluded_from_income_total" class="mr-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">در جمع درآمد لحاظ نشده</span></td>
               <td :class="[ui.td, ui.num, 'font-bold', cost.excluded_from_total ? 'text-slate-400 line-through' : 'text-amber-900']">{{ formatRials(cost.debit) }}</td>
-              <td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(cost.credit) }}</td>
+              <td :class="[ui.td, ui.num, 'font-bold', cost.excluded_from_income_total ? 'text-slate-400 line-through' : 'text-emerald-800']">{{ formatRials(cost.credit) }}</td>
             </tr>
             </tbody>
           </table>
@@ -1002,7 +997,7 @@ onBeforeUnmount(() => {
                     <td :class="ui.td">{{ cost.account_title || '—' }}<span v-if="cost.account_code" class="mr-1 text-xs text-slate-400">({{ cost.account_code }})</span><span v-if="cost.excluded_from_total" class="mr-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">سوخت؛ در جمع محاسبه نشده</span></td>
                     <td :class="ui.td">{{ cost.voucher_description || '—' }}<span v-if="cost.excluded_from_income_total" class="mr-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">در جمع درآمد لحاظ نشده</span></td>
                     <td :class="[ui.td, ui.num, 'font-bold', cost.excluded_from_total ? 'text-slate-400 line-through' : 'text-amber-800']">{{ formatRials(cost.debit) }}</td>
-                    <td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(cost.credit) }}</td>
+                    <td :class="[ui.td, ui.num, 'font-bold', cost.excluded_from_income_total ? 'text-slate-400 line-through' : 'text-emerald-800']">{{ formatRials(cost.credit) }}</td>
                   </tr>
                   </tbody>
                 </table>

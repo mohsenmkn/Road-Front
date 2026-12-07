@@ -244,7 +244,6 @@ onMounted(() => { if (token.value) loadTrip() })
             <div v-if="trip?.vehicle_plate || trip?.vehicle_code" class="dt-tags">
               <span v-if="trip?.vehicle_plate" class="dt-plate">
                 <span class="dt-plate-text">{{ trip.vehicle_plate }}</span>
-                <span class="dt-plate-strip">ایران</span>
               </span>
               <span v-if="trip?.vehicle_code" class="dt-code">کد کشنده {{ trip.vehicle_code }}</span>
             </div>
@@ -682,7 +681,6 @@ onMounted(() => { if (token.value) loadTrip() })
 .dt-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .dt-plate { display: inline-flex; align-items: stretch; overflow: hidden; border: 2px solid var(--dt-ink); border-radius: 8px; background: #fff; }
 .dt-plate-text { padding: 0.2rem 0.75rem; font-size: 1.05rem; font-weight: 800; letter-spacing: 0.06em; color: var(--dt-ink); }
-.dt-plate-strip { display: grid; place-items: center; padding: 0 0.45rem; background: #1d4f9c; color: #fff; font-size: 0.6rem; font-weight: 700; }
 .dt-code { border-radius: 0.5rem; background: var(--dt-mist); padding: 0.3rem 0.75rem; font-size: 0.8125rem; font-weight: 700; color: var(--dt-ink); }
 
 .dt-route { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9375rem; font-weight: 700; }
