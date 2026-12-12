@@ -16,7 +16,7 @@ const section = computed(() => route.path.endsWith('/income') ? 'income' : route
 const entryMode = ref('single')
 const entryType = ref('income')
 const excelImportType = ref('expense')
-const manualForm = ref({ company_name: '', from_at: '', to_at: '', working_hours: '', revenue_rials: '' })
+const manualForm = ref({ company_name: '', income_date: '', working_hours: '', revenue_rials: '' })
 const savingManual = ref(false)
 const manualMessage = ref('')
 const manualFailed = ref(false)
@@ -26,6 +26,7 @@ const manualExpenseMessage = ref('')
 const manualExpenseFailed = ref(false)
 const fuelRates = ref([])
 const fuelRateForm = ref({ from_date: '', to_date: '', rate_per_liter_rials: '' })
+const editingFuelRateId = ref(null)
 const fuelFile = ref(null)
 const fuelPreview = ref(null)
 const fuelBusy = ref(false)
@@ -236,13 +237,42 @@ async function loadFuelRates() {
 async function saveFuelRate() {
   fuelBusy.value = true; fuelMessage.value = ''; fuelFailed.value = false
   try {
-    await roadExpensesService.createFuelRate({ ...fuelRateForm.value, rate_per_liter_rials: Number(fuelRateForm.value.rate_per_liter_rials) })
+    const payload = { ...fuelRateForm.value, rate_per_liter_rials: Number(fuelRateForm.value.rate_per_liter_rials) }
+    if (editingFuelRateId.value) await roadExpensesService.updateFuelRate(editingFuelRateId.value, payload)
+    else await roadExpensesService.createFuelRate(payload)
     fuelRateForm.value = { from_date: '', to_date: '', rate_per_liter_rials: '' }
-    fuelMessage.value = 'نرخ سوخت ثبت شد.'
+    fuelMessage.value = editingFuelRateId.value ? 'نرخ سوخت ویرایش شد.' : 'نرخ سوخت ثبت شد.'
+    editingFuelRateId.value = null
     await Promise.all([loadFuelRates(), section.value === 'costs' ? loadReport() : Promise.resolve()])
   } catch (e) {
     fuelFailed.value = true
     fuelMessage.value = Object.values(e.response?.data?.errors || {})[0]?.[0] || e.response?.data?.message || 'ثبت نرخ سوخت انجام نشد.'
+  } finally { fuelBusy.value = false }
+}
+
+function editFuelRate(rate) {
+  editingFuelRateId.value = rate.id
+  fuelRateForm.value = { from_date: rate.from_date, to_date: rate.to_date, rate_per_liter_rials: rate.rate_per_liter_rials }
+  fuelMessage.value = ''
+  fuelFailed.value = false
+}
+
+function cancelFuelRateEdit() {
+  editingFuelRateId.value = null
+  fuelRateForm.value = { from_date: '', to_date: '', rate_per_liter_rials: '' }
+}
+
+async function removeFuelRate(rate) {
+  if (fuelBusy.value || !window.confirm(`نرخ بازهٔ ${rate.from_date} تا ${rate.to_date} حذف شود؟`)) return
+  fuelBusy.value = true; fuelMessage.value = ''; fuelFailed.value = false
+  try {
+    await roadExpensesService.deleteFuelRate(rate.id)
+    if (editingFuelRateId.value === rate.id) cancelFuelRateEdit()
+    fuelMessage.value = 'نرخ سوخت حذف شد.'
+    await Promise.all([loadFuelRates(), section.value === 'costs' ? loadReport() : Promise.resolve()])
+  } catch (e) {
+    fuelFailed.value = true
+    fuelMessage.value = e.response?.data?.message || 'حذف نرخ سوخت انجام نشد.'
   } finally { fuelBusy.value = false }
 }
 
@@ -434,8 +464,9 @@ async function saveManualIncome() {
   manualMessage.value = ''
   manualFailed.value = false
   try {
-    await roadExpensesService.createManualBillIncome({ ...manualForm.value, vehicle_code: Number(form.value.vehicle_code), working_hours: Number(manualForm.value.working_hours), revenue_rials: Number(manualForm.value.revenue_rials) })
-    manualForm.value = { company_name: '', from_at: '', to_at: '', working_hours: '', revenue_rials: '' }
+    const { income_date, ...details } = manualForm.value
+    await roadExpensesService.createManualBillIncome({ ...details, from_at: `${income_date} 00:00:00`, to_at: `${income_date} 23:59:59`, vehicle_code: Number(form.value.vehicle_code), working_hours: Number(manualForm.value.working_hours), revenue_rials: Number(manualForm.value.revenue_rials) })
+    manualForm.value = { company_name: '', income_date: '', working_hours: '', revenue_rials: '' }
     manualMessage.value = 'درآمد دستی ثبت شد.'
     await loadReport()
   } catch (e) {
@@ -651,11 +682,11 @@ onBeforeUnmount(() => {
         <div :class="ui.cardHead"><div><h2 class="text-base font-extrabold text-slate-900">مدیریت سوخت ناوگان</h2><p class="mt-1 text-xs text-slate-500">نرخ هر لیتر را برای بازهٔ شمسی ثبت کنید و فایل لیتراژ کامیون‌ها را وارد کنید؛ هزینه از حاصل‌ضرب لیتر در نرخ همان روز محاسبه می‌شود.</p></div></div>
         <div class="grid gap-5 p-5 lg:grid-cols-2 sm:px-6">
           <form v-if="auth.can('road_manual_income.create')" class="space-y-3 rounded-xl border border-slate-200 p-4" @submit.prevent="saveFuelRate">
-            <h3 class="font-bold text-slate-800">ثبت نرخ هر لیتر (ریال)</h3>
+            <h3 class="font-bold text-slate-800">{{ editingFuelRateId ? 'ویرایش نرخ هر لیتر (ریال)' : 'ثبت نرخ هر لیتر (ریال)' }}</h3>
             <div class="grid grid-cols-2 gap-3"><label class="text-xs font-semibold text-slate-600">از تاریخ شمسی<input v-model.trim="fuelRateForm.from_date" required placeholder="1405/06/01" :class="ui.field" /></label><label class="text-xs font-semibold text-slate-600">تا تاریخ شمسی<input v-model.trim="fuelRateForm.to_date" required placeholder="1405/06/31" :class="ui.field" /></label></div>
             <label class="block text-xs font-semibold text-slate-600">نرخ هر لیتر<input v-model="fuelRateForm.rate_per_liter_rials" required type="number" min="1" step="1" :class="ui.field" /></label>
-            <button type="submit" :disabled="fuelBusy" class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">ثبت بازهٔ نرخ</button>
-            <div v-if="fuelRates.length" class="max-h-36 space-y-1 overflow-auto border-t border-slate-100 pt-2 text-xs text-slate-600"><p v-for="rate in fuelRates" :key="rate.id">{{ rate.from_date }} تا {{ rate.to_date }}: {{ formatRials(rate.rate_per_liter_rials) }} ریال/لیتر</p></div>
+            <div class="flex flex-wrap gap-2"><button type="submit" :disabled="fuelBusy" class="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{{ editingFuelRateId ? 'ذخیرهٔ ویرایش' : 'ثبت بازهٔ نرخ' }}</button><button v-if="editingFuelRateId" type="button" :disabled="fuelBusy" class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-bold text-slate-600 disabled:opacity-50" @click="cancelFuelRateEdit">انصراف</button></div>
+            <div v-if="fuelRates.length" class="max-h-52 space-y-2 overflow-auto border-t border-slate-100 pt-2 text-xs text-slate-600"><div v-for="rate in fuelRates" :key="rate.id" class="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 p-2"><span>{{ rate.from_date }} تا {{ rate.to_date }}: {{ formatRials(rate.rate_per_liter_rials) }} ریال/لیتر</span><div class="flex gap-2"><button type="button" :disabled="fuelBusy" class="font-bold text-emerald-700 disabled:opacity-50" @click="editFuelRate(rate)">ویرایش</button><button type="button" :disabled="fuelBusy" class="font-bold text-rose-700 disabled:opacity-50" @click="removeFuelRate(rate)">حذف</button></div></div></div>
           </form>
           <form v-if="auth.can('road_manual_income.create')" class="space-y-3 rounded-xl border border-slate-200 p-4" @submit.prevent="previewFuelFile">
             <h3 class="font-bold text-slate-800">بارگذاری لیتراژ از Excel</h3>
@@ -806,8 +837,7 @@ onBeforeUnmount(() => {
         </div>
         <form v-if="entryType === 'income'" class="grid gap-x-4 gap-y-5 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-3" @submit.prevent="saveManualIncome">
           <label class="text-xs font-semibold text-slate-700 sm:col-span-2 lg:col-span-1">نام شرکت<input v-model.trim="manualForm.company_name" required maxlength="150" :class="ui.field" /></label>
-          <div><label for="vpd-manual-income-from" class="text-xs font-semibold text-slate-700">از تاریخ و ساعت</label><DatePicker id="manual-income-from" v-model="manualForm.from_at" required class="road-date-picker mt-1.5 block w-full" format="YYYY-MM-DD HH:mm:ss" display-format="jYYYY/jMM/jDD HH:mm" type="datetime" locale="fa" :auto-submit="true" :wrapper-submit="true" :convert-numbers="true" :input-class="'road-date-input'" color="#b45309" /></div>
-          <div><label for="vpd-manual-income-to" class="text-xs font-semibold text-slate-700">تا تاریخ و ساعت</label><DatePicker id="manual-income-to" v-model="manualForm.to_at" required class="road-date-picker mt-1.5 block w-full" format="YYYY-MM-DD HH:mm:ss" display-format="jYYYY/jMM/jDD HH:mm" type="datetime" locale="fa" :auto-submit="true" :wrapper-submit="true" :convert-numbers="true" :input-class="'road-date-input'" color="#b45309" /></div>
+          <div><label for="manual-income-date" class="text-xs font-semibold text-slate-700">تاریخ درآمد</label><DatePicker id="manual-income-date" v-model="manualForm.income_date" required class="road-date-picker mt-1.5 block w-full" format="YYYY-MM-DD" display-format="jYYYY/jMM/jDD" type="date" locale="fa" :auto-submit="true" :convert-numbers="true" :input-class="'road-date-input'" color="#b45309" /></div>
           <label class="text-xs font-semibold text-slate-700">مدت کار (ساعت)<input v-model="manualForm.working_hours" required type="number" min="0.01" step="0.01" :class="ui.field" /></label>
           <label class="text-xs font-semibold text-slate-700">
             درآمد (ریال)

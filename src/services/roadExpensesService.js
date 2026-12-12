@@ -14,6 +14,8 @@ export const roadExpensesService = {
   createManualBillExpense: (payload) => api.post('/road-transport/bill-financials/manual-expense', payload),
   fuelRates: () => api.get('/road-transport/bill-financials/fuel-rates'),
   createFuelRate: (payload) => api.post('/road-transport/bill-financials/fuel-rates', payload),
+  updateFuelRate: (id, payload) => api.put(`/road-transport/bill-financials/fuel-rates/${id}`, payload),
+  deleteFuelRate: (id) => api.delete(`/road-transport/bill-financials/fuel-rates/${id}`),
   previewFuelUsage: (file) => { const body = new FormData(); body.append('file', file); return api.post('/road-transport/bill-financials/fuel-usage/preview', body) },
   importFuelUsage: (file) => { const body = new FormData(); body.append('file', file); return api.post('/road-transport/bill-financials/fuel-usage/import', body) },
   previewManualExpenses: (file) => { const body = new FormData(); body.append('file', file); return api.post('/road-transport/bill-financials/manual-expenses/preview', body) },
