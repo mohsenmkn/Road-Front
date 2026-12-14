@@ -17,10 +17,12 @@ const entryMode = ref('single')
 const entryType = ref('income')
 const excelImportType = ref('expense')
 const manualForm = ref({ company_name: '', income_date: '', working_hours: '', revenue_rials: '' })
+const editingManualIncomeId = ref(null)
 const savingManual = ref(false)
 const manualMessage = ref('')
 const manualFailed = ref(false)
 const manualExpenseForm = ref({ subject: '', spent_at: '', amount_rials: '', description: '' })
+const editingManualExpenseId = ref(null)
 const savingManualExpense = ref(false)
 const manualExpenseMessage = ref('')
 const manualExpenseFailed = ref(false)
@@ -307,6 +309,10 @@ function manualIncomeRows(rows, imported = false) {
   return (rows || []).filter((income) => Boolean(income.personnel_code) === imported)
 }
 
+function manualExpenseRows(rows) {
+  return (rows || []).filter((expense) => expense.subject !== 'هزینه ثبت‌شده از فایل اکسل')
+}
+
 function clearExcelImport() {
   excelImportFile.value = null
   excelImportPreview.value = null
@@ -353,6 +359,7 @@ async function confirmExcelImport() {
 }
 
 function selectAndLoad() {
+  if (editingManualIncomeId.value || editingManualExpenseId.value) cancelManualEdit()
   report.value = null
   if (section.value === 'indirect') loadIndirectData()
   else loadReport()
@@ -465,9 +472,12 @@ async function saveManualIncome() {
   manualFailed.value = false
   try {
     const { income_date, ...details } = manualForm.value
-    await roadExpensesService.createManualBillIncome({ ...details, from_at: `${income_date} 00:00:00`, to_at: `${income_date} 23:59:59`, vehicle_code: Number(form.value.vehicle_code), working_hours: Number(manualForm.value.working_hours), revenue_rials: Number(manualForm.value.revenue_rials) })
+    const payload = { ...details, from_at: `${income_date} 00:00:00`, to_at: `${income_date} 23:59:59`, vehicle_code: Number(form.value.vehicle_code), working_hours: Number(manualForm.value.working_hours), revenue_rials: Number(manualForm.value.revenue_rials) }
+    if (editingManualIncomeId.value) await roadExpensesService.updateManualBillIncome(editingManualIncomeId.value, payload)
+    else await roadExpensesService.createManualBillIncome(payload)
     manualForm.value = { company_name: '', income_date: '', working_hours: '', revenue_rials: '' }
-    manualMessage.value = 'درآمد دستی ثبت شد.'
+    manualMessage.value = editingManualIncomeId.value ? 'درآمد ویرایش شد.' : 'درآمد دستی ثبت شد.'
+    editingManualIncomeId.value = null
     await loadReport()
   } catch (e) {
     manualFailed.value = true
@@ -483,13 +493,16 @@ async function saveManualExpense() {
   manualExpenseMessage.value = ''
   manualExpenseFailed.value = false
   try {
-    await roadExpensesService.createManualBillExpense({
+    const payload = {
       ...manualExpenseForm.value,
       vehicle_code: Number(form.value.vehicle_code),
       amount_rials: Number(manualExpenseForm.value.amount_rials),
-    })
+    }
+    if (editingManualExpenseId.value) await roadExpensesService.updateManualBillExpense(editingManualExpenseId.value, payload)
+    else await roadExpensesService.createManualBillExpense(payload)
     manualExpenseForm.value = { subject: '', spent_at: '', amount_rials: '', description: '' }
-    manualExpenseMessage.value = 'هزینه ثبت شد.'
+    manualExpenseMessage.value = editingManualExpenseId.value ? 'هزینه ویرایش شد.' : 'هزینه ثبت شد.'
+    editingManualExpenseId.value = null
     await loadReport()
   } catch (e) {
     manualExpenseFailed.value = true
@@ -497,6 +510,84 @@ async function saveManualExpense() {
   } finally {
     savingManualExpense.value = false
   }
+}
+
+function editManualIncome(income) {
+  editingManualExpenseId.value = null
+  editingManualIncomeId.value = income.id
+  entryType.value = 'income'
+  entryMode.value = 'single'
+  manualForm.value = {
+    company_name: income.company_name || '',
+    income_date: String(income.from_at || '').slice(0, 10),
+    working_hours: income.working_hours,
+    revenue_rials: income.revenue_rials,
+  }
+  manualMessage.value = ''
+  manualFailed.value = false
+  manualExpenseForm.value = { subject: '', spent_at: '', amount_rials: '', description: '' }
+}
+
+function editManualExpense(expense) {
+  editingManualIncomeId.value = null
+  editingManualExpenseId.value = expense.id
+  entryType.value = 'expense'
+  entryMode.value = 'single'
+  manualExpenseForm.value = {
+    subject: expense.subject || '',
+    spent_at: String(expense.spent_at || '').slice(0, 10),
+    amount_rials: expense.amount_rials,
+    description: expense.description || '',
+  }
+  manualExpenseMessage.value = ''
+  manualExpenseFailed.value = false
+  manualForm.value = { company_name: '', income_date: '', working_hours: '', revenue_rials: '' }
+}
+
+function cancelManualEdit() {
+  editingManualIncomeId.value = null
+  editingManualExpenseId.value = null
+  manualForm.value = { company_name: '', income_date: '', working_hours: '', revenue_rials: '' }
+  manualExpenseForm.value = { subject: '', spent_at: '', amount_rials: '', description: '' }
+}
+
+function switchManualEntryType() {
+  if (editingManualIncomeId.value || editingManualExpenseId.value) cancelManualEdit()
+}
+
+function switchToExcelEntry() {
+  if (editingManualIncomeId.value || editingManualExpenseId.value) cancelManualEdit()
+  entryMode.value = 'excel'
+}
+
+async function removeManualIncome(income) {
+  if (!window.confirm(`درآمد «${income.company_name}» در تاریخ ${String(income.from_at).slice(0, 10)} حذف شود؟`)) return
+  savingManual.value = true
+  try {
+    await roadExpensesService.deleteManualBillIncome(income.id)
+    if (editingManualIncomeId.value === income.id) cancelManualEdit()
+    manualMessage.value = 'درآمد حذف شد.'
+    manualFailed.value = false
+    await loadReport()
+  } catch (e) {
+    manualMessage.value = Object.values(e.response?.data?.errors || {})[0]?.[0] || e.response?.data?.message || 'حذف درآمد انجام نشد.'
+    manualFailed.value = true
+  } finally { savingManual.value = false }
+}
+
+async function removeManualExpense(expense) {
+  if (!window.confirm(`هزینهٔ «${expense.subject}» در تاریخ ${String(expense.spent_at).slice(0, 10)} حذف شود؟`)) return
+  savingManualExpense.value = true
+  try {
+    await roadExpensesService.deleteManualBillExpense(expense.id)
+    if (editingManualExpenseId.value === expense.id) cancelManualEdit()
+    manualExpenseMessage.value = 'هزینه حذف شد.'
+    manualExpenseFailed.value = false
+    await loadReport()
+  } catch (e) {
+    manualExpenseMessage.value = Object.values(e.response?.data?.errors || {})[0]?.[0] || e.response?.data?.message || 'حذف هزینه انجام نشد.'
+    manualExpenseFailed.value = true
+  } finally { savingManualExpense.value = false }
 }
 
 onMounted(() => {
@@ -827,12 +918,12 @@ onBeforeUnmount(() => {
         </div>
         <div class="flex gap-1 border-b border-slate-100 px-4" role="tablist" aria-label="نوع ورود اطلاعات">
           <button type="button" role="tab" :aria-selected="entryMode === 'single'" class="border-b-2 px-4 py-3 text-sm font-bold" :class="entryMode === 'single' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500'" @click="entryMode = 'single'; clearExcelImport()">ورود اطلاعات تکی</button>
-          <button type="button" role="tab" :aria-selected="entryMode === 'excel'" class="border-b-2 px-4 py-3 text-sm font-bold" :class="entryMode === 'excel' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500'" @click="entryMode = 'excel'">ورود اطلاعات از اکسل</button>
+          <button type="button" role="tab" :aria-selected="entryMode === 'excel'" class="border-b-2 px-4 py-3 text-sm font-bold" :class="entryMode === 'excel' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500'" @click="switchToExcelEntry">ورود اطلاعات از اکسل</button>
         </div>
         <div v-if="entryMode === 'single'">
           <div class="p-5 pb-0 sm:px-6">
           <label class="block max-w-xs text-xs font-semibold text-slate-700">نوع اطلاعات
-            <select v-model="entryType" :class="ui.field"><option value="income">درآمد</option><option value="expense">هزینه</option></select>
+            <select v-model="entryType" :class="ui.field" @change="switchManualEntryType"><option value="income">درآمد</option><option value="expense">هزینه</option></select>
           </label>
         </div>
         <form v-if="entryType === 'income'" class="grid gap-x-4 gap-y-5 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-3" @submit.prevent="saveManualIncome">
@@ -845,7 +936,8 @@ onBeforeUnmount(() => {
             <span class="mt-1.5 block h-4 text-xs font-bold tabular-nums text-emerald-800">{{ manualRevenuePreview && `${manualRevenuePreview} ریال` }}</span>
           </label>
           <div class="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-3">
-            <button :disabled="savingManual" class="rounded-lg bg-emerald-700 px-6 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:opacity-50">{{ savingManual ? 'در حال ثبت…' : 'ثبت درآمد' }}</button>
+            <button type="submit" :disabled="savingManual" class="rounded-lg bg-emerald-700 px-6 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:opacity-50">{{ savingManual ? 'در حال ثبت…' : editingManualIncomeId ? 'ذخیرهٔ ویرایش' : 'ثبت درآمد' }}</button>
+            <button v-if="editingManualIncomeId" type="button" :disabled="savingManual" class="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-600 disabled:opacity-50" @click="cancelManualEdit">انصراف</button>
             <span v-if="manualMessage" role="status" class="rounded-lg px-3 py-2 text-xs font-bold" :class="manualFailed ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800'">{{ manualMessage }}</span>
           </div>
         </form>
@@ -855,10 +947,34 @@ onBeforeUnmount(() => {
           <label class="text-xs font-semibold text-slate-700">مبلغ (ریال)<input v-model="manualExpenseForm.amount_rials" required type="number" min="1" step="1" inputmode="numeric" :class="ui.field" /></label>
           <label class="text-xs font-semibold text-slate-700">توضیحات<input v-model.trim="manualExpenseForm.description" maxlength="2000" :class="ui.field" placeholder="اختیاری" /></label>
           <div class="flex flex-wrap items-center gap-3 sm:col-span-2 lg:col-span-4">
-            <button type="submit" :disabled="savingManualExpense" class="rounded-lg bg-amber-700 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-amber-800 disabled:opacity-50">{{ savingManualExpense ? 'در حال ثبت…' : 'ثبت هزینه' }}</button>
+            <button type="submit" :disabled="savingManualExpense" class="rounded-lg bg-amber-700 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-amber-800 disabled:opacity-50">{{ savingManualExpense ? 'در حال ثبت…' : editingManualExpenseId ? 'ذخیرهٔ ویرایش' : 'ثبت هزینه' }}</button>
+            <button v-if="editingManualExpenseId" type="button" :disabled="savingManualExpense" class="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold text-slate-600 disabled:opacity-50" @click="cancelManualEdit">انصراف</button>
             <span v-if="manualExpenseMessage" role="status" class="rounded-lg px-3 py-2 text-xs font-bold" :class="manualExpenseFailed ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-800'">{{ manualExpenseMessage }}</span>
           </div>
         </form>
+        </div>
+        <div v-if="entryMode === 'single'" class="space-y-5 border-t border-slate-100 p-5 sm:p-6">
+          <section v-if="manualIncomeRows(report?.manual_incomes).length" class="overflow-hidden rounded-xl border border-slate-200">
+            <div class="border-b border-slate-100 px-4 py-3"><h3 class="font-extrabold text-slate-900">درآمدهای ثبت‌شدهٔ تکی در {{ periodLabel }}</h3></div>
+            <div class="overflow-x-auto"><table :class="[ui.table, 'min-w-[760px]']">
+              <thead><tr><th :class="ui.th">شرکت</th><th :class="ui.th">تاریخ</th><th :class="ui.th">مدت کار</th><th :class="[ui.th, 'text-left']">درآمد (ریال)</th><th :class="ui.th">عملیات</th></tr></thead>
+              <tbody class="divide-y divide-slate-100"><tr v-for="income in manualIncomeRows(report.manual_incomes)" :key="income.id">
+                <td :class="ui.td">{{ income.company_name }}</td><td :class="ui.td">{{ formatRoadDateTime(income.from_at) }}</td><td :class="ui.td">{{ Number(income.working_hours).toLocaleString('fa-IR') }} ساعت</td><td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(income.revenue_rials) }}</td>
+                <td :class="ui.td"><div class="flex gap-3"><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-emerald-700 disabled:opacity-50" @click="editManualIncome(income)">ویرایش</button><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-rose-700 disabled:opacity-50" @click="removeManualIncome(income)">حذف</button></div></td>
+              </tr></tbody>
+            </table></div>
+          </section>
+          <section v-if="manualExpenseRows(report?.manual_expenses).length" class="overflow-hidden rounded-xl border border-amber-200">
+            <div class="border-b border-amber-100 bg-amber-50 px-4 py-3"><h3 class="font-extrabold text-amber-950">هزینه‌های ثبت‌شدهٔ تکی در {{ periodLabel }}</h3></div>
+            <div class="overflow-x-auto"><table :class="[ui.table, 'min-w-[760px]']">
+              <thead><tr><th :class="ui.th">موضوع</th><th :class="ui.th">تاریخ</th><th :class="ui.th">توضیحات</th><th :class="[ui.th, 'text-left']">هزینه (ریال)</th><th :class="ui.th">عملیات</th></tr></thead>
+              <tbody class="divide-y divide-slate-100"><tr v-for="expense in manualExpenseRows(report.manual_expenses)" :key="expense.id">
+                <td :class="ui.td">{{ expense.subject }}</td><td :class="ui.td">{{ formatRoadDateTime(expense.spent_at) }}</td><td :class="ui.td">{{ expense.description || '—' }}</td><td :class="[ui.td, ui.num, 'font-bold text-amber-900']">{{ formatRials(expense.amount_rials) }}</td>
+                <td :class="ui.td"><div class="flex gap-3"><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-emerald-700 disabled:opacity-50" @click="editManualExpense(expense)">ویرایش</button><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-rose-700 disabled:opacity-50" @click="removeManualExpense(expense)">حذف</button></div></td>
+              </tr></tbody>
+            </table></div>
+          </section>
+          <p v-if="!manualIncomeRows(report?.manual_incomes).length && !manualExpenseRows(report?.manual_expenses).length" class="text-center text-sm text-slate-500">در این کامیون و {{ periodLabel }} مورد تکی ثبت نشده است.</p>
         </div>
         <div v-else class="space-y-5 p-5 sm:p-6">
           <div class="grid gap-4 sm:grid-cols-2">
