@@ -207,7 +207,7 @@ async function loadVehicles() {
 
 async function loadReport() {
   if (section.value === 'indirect' || section.value === 'fuel') return
-  if (section.value !== 'dashboard' && !form.value.vehicle_code) return
+  if (section.value !== 'dashboard' && section.value !== 'entry' && !form.value.vehicle_code) return
   loadingReport.value = true
   error.value = ''
   try {
@@ -215,9 +215,14 @@ async function loadReport() {
       year: Number(form.value.year),
       month: Number(form.value.month),
     }
-    if (section.value !== 'dashboard') params.vehicle_code = Number(form.value.vehicle_code)
-    const { data } = await roadExpensesService.monthlyBillFinancials(params)
-    report.value = data.data || data
+    if (section.value === 'entry') {
+      const { data } = await roadExpensesService.manualBillEntries(params)
+      report.value = { vehicles: data.data || [] }
+    } else {
+      if (section.value !== 'dashboard') params.vehicle_code = Number(form.value.vehicle_code)
+      const { data } = await roadExpensesService.monthlyBillFinancials(params)
+      report.value = data.data || data
+    }
   } catch (e) {
     report.value = null
     error.value = e.response?.data?.message || 'دریافت گزارش درآمد بارنامه‌ها انجام نشد.'
@@ -312,6 +317,10 @@ function manualIncomeRows(rows, imported = false) {
 function manualExpenseRows(rows) {
   return (rows || []).filter((expense) => expense.subject !== 'هزینه ثبت‌شده از فایل اکسل')
 }
+
+const manualEntryVehicles = computed(() => (report.value?.vehicles || []).filter((vehicle) =>
+  manualIncomeRows(vehicle.manual_incomes).length || manualExpenseRows(vehicle.manual_expenses).length,
+))
 
 function clearExcelImport() {
   excelImportFile.value = null
@@ -512,11 +521,12 @@ async function saveManualExpense() {
   }
 }
 
-function editManualIncome(income) {
+function editManualIncome(income, vehicle) {
   editingManualExpenseId.value = null
   editingManualIncomeId.value = income.id
   entryType.value = 'income'
   entryMode.value = 'single'
+  form.value.vehicle_code = vehicle.vehicle_code
   manualForm.value = {
     company_name: income.company_name || '',
     income_date: String(income.from_at || '').slice(0, 10),
@@ -528,11 +538,12 @@ function editManualIncome(income) {
   manualExpenseForm.value = { subject: '', spent_at: '', amount_rials: '', description: '' }
 }
 
-function editManualExpense(expense) {
+function editManualExpense(expense, vehicle) {
   editingManualIncomeId.value = null
   editingManualExpenseId.value = expense.id
   entryType.value = 'expense'
   entryMode.value = 'single'
+  form.value.vehicle_code = vehicle.vehicle_code
   manualExpenseForm.value = {
     subject: expense.subject || '',
     spent_at: String(expense.spent_at || '').slice(0, 10),
@@ -614,7 +625,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="flex flex-wrap items-end gap-3">
-          <label v-if="section !== 'dashboard' && section !== 'indirect' && section !== 'fuel'" class="block text-xs font-semibold text-slate-600">
+          <label v-if="section !== 'dashboard' && section !== 'indirect' && section !== 'fuel' && section !== 'entry'" class="block text-xs font-semibold text-slate-600">
             کشنده
             <select v-model="form.vehicle_code" class="mt-1.5 block min-w-44 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-bold text-slate-900 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-600/20" @change="selectAndLoad">
               <option value="" disabled>انتخاب کشنده</option>
@@ -660,7 +671,7 @@ onBeforeUnmount(() => {
 
     <div v-if="loadingVehicles" class="h-40 animate-pulse rounded-2xl bg-slate-200" />
 
-    <template v-else-if="section === 'dashboard' || section === 'indirect' || section === 'fuel' || selectedVehicle">
+    <template v-else-if="section === 'dashboard' || section === 'indirect' || section === 'fuel' || section === 'entry' || selectedVehicle">
       <!-- خلاصه مالی: درآمد − هزینه = خالص -->
       <section v-if="section !== 'entry' && section !== 'indirect'" :class="ui.card" aria-label="خلاصه مالی ماه">
         <div class="grid divide-y divide-slate-100 md:grid-cols-[1fr_auto_1fr_auto_1.1fr] md:divide-y-0">
@@ -914,7 +925,7 @@ onBeforeUnmount(() => {
       <section v-if="section === 'entry' && auth.can('road_manual_income.create')" :class="ui.card">
         <div class="border-b border-slate-100 px-5 py-4 sm:px-6">
           <h2 class="text-base font-extrabold text-slate-900">ثبت اطلاعات درآمد و هزینه</h2>
-          <p class="mt-1 text-xs text-slate-500">اطلاعات برای کامیون {{ selectedVehicle.vehicle_code }} <span v-if="selectedVehicle.plate" class="plate mr-1">{{ selectedVehicle.plate }}</span> ثبت می‌شود.</p>
+          <p class="mt-1 text-xs text-slate-500">فهرست سوابق بر اساس ماه برای همهٔ کامیون‌ها نمایش داده می‌شود؛ برای ثبت مورد جدید، کامیون را در فرم انتخاب کنید.</p>
         </div>
         <div class="flex gap-1 border-b border-slate-100 px-4" role="tablist" aria-label="نوع ورود اطلاعات">
           <button type="button" role="tab" :aria-selected="entryMode === 'single'" class="border-b-2 px-4 py-3 text-sm font-bold" :class="entryMode === 'single' ? 'border-slate-900 text-slate-900' : 'border-transparent text-slate-500'" @click="entryMode = 'single'; clearExcelImport()">ورود اطلاعات تکی</button>
@@ -924,6 +935,11 @@ onBeforeUnmount(() => {
           <div class="p-5 pb-0 sm:px-6">
           <label class="block max-w-xs text-xs font-semibold text-slate-700">نوع اطلاعات
             <select v-model="entryType" :class="ui.field" @change="switchManualEntryType"><option value="income">درآمد</option><option value="expense">هزینه</option></select>
+          </label>
+        </div>
+        <div class="px-5 pt-4 sm:px-6">
+          <label class="block max-w-xs text-xs font-semibold text-slate-700">کامیون برای ثبت
+            <select v-model="form.vehicle_code" required :class="ui.field"><option value="" disabled>انتخاب کامیون</option><option v-for="vehicle in vehicles" :key="vehicle.vehicle_code" :value="vehicle.vehicle_code">{{ vehicle.vehicle_code }} · {{ vehicle.plate }}</option></select>
           </label>
         </div>
         <form v-if="entryType === 'income'" class="grid gap-x-4 gap-y-5 p-5 sm:grid-cols-2 sm:p-6 lg:grid-cols-3" @submit.prevent="saveManualIncome">
@@ -954,27 +970,30 @@ onBeforeUnmount(() => {
         </form>
         </div>
         <div v-if="entryMode === 'single'" class="space-y-5 border-t border-slate-100 p-5 sm:p-6">
-          <section v-if="manualIncomeRows(report?.manual_incomes).length" class="overflow-hidden rounded-xl border border-slate-200">
-            <div class="border-b border-slate-100 px-4 py-3"><h3 class="font-extrabold text-slate-900">درآمدهای ثبت‌شدهٔ تکی در {{ periodLabel }}</h3></div>
-            <div class="overflow-x-auto"><table :class="[ui.table, 'min-w-[760px]']">
-              <thead><tr><th :class="ui.th">شرکت</th><th :class="ui.th">تاریخ</th><th :class="ui.th">مدت کار</th><th :class="[ui.th, 'text-left']">درآمد (ریال)</th><th :class="ui.th">عملیات</th></tr></thead>
-              <tbody class="divide-y divide-slate-100"><tr v-for="income in manualIncomeRows(report.manual_incomes)" :key="income.id">
-                <td :class="ui.td">{{ income.company_name }}</td><td :class="ui.td">{{ formatRoadDateTime(income.from_at) }}</td><td :class="ui.td">{{ Number(income.working_hours).toLocaleString('fa-IR') }} ساعت</td><td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(income.revenue_rials) }}</td>
-                <td :class="ui.td"><div class="flex gap-3"><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-emerald-700 disabled:opacity-50" @click="editManualIncome(income)">ویرایش</button><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-rose-700 disabled:opacity-50" @click="removeManualIncome(income)">حذف</button></div></td>
-              </tr></tbody>
-            </table></div>
+          <section v-for="vehicle in manualEntryVehicles" :key="vehicle.vehicle_code" class="overflow-hidden rounded-xl border border-slate-200">
+            <div class="border-b border-slate-100 bg-slate-50 px-4 py-3"><h3 class="font-extrabold text-slate-900">کامیون {{ vehicle.vehicle_code }}<span v-if="vehicle.plate" class="plate mr-2">{{ vehicle.plate }}</span></h3></div>
+            <div v-if="manualIncomeRows(vehicle.manual_incomes).length" class="overflow-x-auto border-b border-slate-100">
+              <h4 class="px-4 pt-4 font-bold text-emerald-800">درآمدهای تکی</h4>
+              <table :class="[ui.table, 'min-w-[760px]']">
+                <thead><tr><th :class="ui.th">شرکت</th><th :class="ui.th">تاریخ</th><th :class="ui.th">مدت کار</th><th :class="[ui.th, 'text-left']">درآمد (ریال)</th><th :class="ui.th">عملیات</th></tr></thead>
+                <tbody class="divide-y divide-slate-100"><tr v-for="income in manualIncomeRows(vehicle.manual_incomes)" :key="income.id">
+                  <td :class="ui.td">{{ income.company_name }}</td><td :class="ui.td">{{ formatRoadDateTime(income.from_at) }}</td><td :class="ui.td">{{ Number(income.working_hours).toLocaleString('fa-IR') }} ساعت</td><td :class="[ui.td, ui.num, 'font-bold text-emerald-800']">{{ formatRials(income.revenue_rials) }}</td>
+                  <td :class="ui.td"><div class="flex gap-3"><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-emerald-700 disabled:opacity-50" @click="editManualIncome(income, vehicle)">ویرایش</button><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-rose-700 disabled:opacity-50" @click="removeManualIncome(income)">حذف</button></div></td>
+                </tr></tbody>
+              </table>
+            </div>
+            <div v-if="manualExpenseRows(vehicle.manual_expenses).length" class="overflow-x-auto">
+              <h4 class="px-4 pt-4 font-bold text-amber-800">هزینه‌های تکی</h4>
+              <table :class="[ui.table, 'min-w-[760px]']">
+                <thead><tr><th :class="ui.th">موضوع</th><th :class="ui.th">تاریخ</th><th :class="ui.th">توضیحات</th><th :class="[ui.th, 'text-left']">هزینه (ریال)</th><th :class="ui.th">عملیات</th></tr></thead>
+                <tbody class="divide-y divide-slate-100"><tr v-for="expense in manualExpenseRows(vehicle.manual_expenses)" :key="expense.id">
+                  <td :class="ui.td">{{ expense.subject }}</td><td :class="ui.td">{{ formatRoadDateTime(expense.spent_at) }}</td><td :class="ui.td">{{ expense.description || '—' }}</td><td :class="[ui.td, ui.num, 'font-bold text-amber-900']">{{ formatRials(expense.amount_rials) }}</td>
+                  <td :class="ui.td"><div class="flex gap-3"><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-emerald-700 disabled:opacity-50" @click="editManualExpense(expense, vehicle)">ویرایش</button><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-rose-700 disabled:opacity-50" @click="removeManualExpense(expense)">حذف</button></div></td>
+                </tr></tbody>
+              </table>
+            </div>
           </section>
-          <section v-if="manualExpenseRows(report?.manual_expenses).length" class="overflow-hidden rounded-xl border border-amber-200">
-            <div class="border-b border-amber-100 bg-amber-50 px-4 py-3"><h3 class="font-extrabold text-amber-950">هزینه‌های ثبت‌شدهٔ تکی در {{ periodLabel }}</h3></div>
-            <div class="overflow-x-auto"><table :class="[ui.table, 'min-w-[760px]']">
-              <thead><tr><th :class="ui.th">موضوع</th><th :class="ui.th">تاریخ</th><th :class="ui.th">توضیحات</th><th :class="[ui.th, 'text-left']">هزینه (ریال)</th><th :class="ui.th">عملیات</th></tr></thead>
-              <tbody class="divide-y divide-slate-100"><tr v-for="expense in manualExpenseRows(report.manual_expenses)" :key="expense.id">
-                <td :class="ui.td">{{ expense.subject }}</td><td :class="ui.td">{{ formatRoadDateTime(expense.spent_at) }}</td><td :class="ui.td">{{ expense.description || '—' }}</td><td :class="[ui.td, ui.num, 'font-bold text-amber-900']">{{ formatRials(expense.amount_rials) }}</td>
-                <td :class="ui.td"><div class="flex gap-3"><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-emerald-700 disabled:opacity-50" @click="editManualExpense(expense)">ویرایش</button><button type="button" :disabled="savingManual || savingManualExpense" class="font-bold text-rose-700 disabled:opacity-50" @click="removeManualExpense(expense)">حذف</button></div></td>
-              </tr></tbody>
-            </table></div>
-          </section>
-          <p v-if="!manualIncomeRows(report?.manual_incomes).length && !manualExpenseRows(report?.manual_expenses).length" class="text-center text-sm text-slate-500">در این کامیون و {{ periodLabel }} مورد تکی ثبت نشده است.</p>
+          <p v-if="!manualEntryVehicles.length" class="text-center text-sm text-slate-500">در {{ periodLabel }} برای هیچ کامیونی اطلاعات تکی ثبت نشده است.</p>
         </div>
         <div v-else class="space-y-5 p-5 sm:p-6">
           <div class="grid gap-4 sm:grid-cols-2">

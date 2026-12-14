@@ -8,6 +8,7 @@ export const roadExpensesService = {
   create: (payload) => api.post('/road-transport/expenses', payload),
   billFinancialVehicles: () => api.get('/road-transport/bill-financials/vehicles'),
   monthlyBillFinancials: (params) => api.get('/road-transport/bill-financials/monthly', { params }),
+  manualBillEntries: (params) => api.get('/road-transport/bill-financials/manual-entries', { params }),
   latestBitaSync: () => api.get('/road-transport/bill-financials/bita-sync/latest'),
   syncBitaBills: (payload) => api.post('/road-transport/bill-financials/bita-sync', payload),
   createManualBillIncome: (payload) => api.post('/road-transport/bill-financials/manual-income', payload),
